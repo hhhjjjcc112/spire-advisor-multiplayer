@@ -948,21 +948,32 @@ public static class Assist
         {
             return false;
         }
-        if (entry is MerchantCardRemovalEntry)
-        {
-            // Card removal awaits its selection screen, which AutoPlay drives from later decisions; never block here.
-            _ = TaskHelper.RunSafely(synchronizer.PurchaseLocalEntry(entry));
-            return true;
-        }
+        // Never await the purchase task here. Several relic purchases (e.g. card-generating relics) and card
+        // removal immediately open a selection screen that needs AutoPlay to keep ticking; holding Assist.Running
+        // until the purchase task completes would deadlock that selection screen. Fire-and-forget like upstream,
+        // and only observe the task in the background so real failures are still logged.
         try
         {
-            await synchronizer.PurchaseLocalEntry(entry);
+            Task purchase = synchronizer.PurchaseLocalEntry(entry);
+            _ = ObserveShopPurchaseAsync(purchase, entry);
             return true;
         }
         catch (Exception e)
         {
             Log.Warn($"assist: shop purchase failed for {entry.GetType().Name}: {e.Message}");
             return false;
+        }
+    }
+
+    private static async Task ObserveShopPurchaseAsync(Task purchase, MerchantEntry entry)
+    {
+        try
+        {
+            await purchase;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"assist: shop purchase failed for {entry.GetType().Name}: {e.Message}");
         }
     }
 
