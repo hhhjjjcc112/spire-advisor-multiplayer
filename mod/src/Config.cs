@@ -113,6 +113,7 @@ public sealed class Config
     [JsonPropertyName("hud_collapsed")] public bool HudCollapsed { get; set; } = false;
     [JsonPropertyName("show_topbar_winrate")] public bool ShowTopbarWinrate { get; set; } = true;
     [JsonPropertyName("multiplayer_advisor_enabled")] public bool MultiplayerAdvisorEnabled { get; set; } = false;
+    [JsonPropertyName("multiplayer_autoplay_enabled")] public bool MultiplayerAutoplayEnabled { get; set; } = false;
 
     private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true };
 
@@ -284,6 +285,7 @@ public sealed class Config
         AssistClickEnabled = d.AssistClickEnabled;
         ShowTopbarWinrate = d.ShowTopbarWinrate;
         MultiplayerAdvisorEnabled = d.MultiplayerAdvisorEnabled;
+        MultiplayerAutoplayEnabled = d.MultiplayerAutoplayEnabled;
         AutoplayAutoRestart = d.AutoplayAutoRestart;
         AutoplayGameMode = d.AutoplayGameMode;
         AutoplayCharacter = d.AutoplayCharacter;

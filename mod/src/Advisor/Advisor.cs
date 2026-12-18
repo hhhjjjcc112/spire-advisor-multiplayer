@@ -182,7 +182,7 @@ public sealed class AdvisorLoop : IDisposable
             () => _autoPlay.Enabled,
             en =>
             {
-                if (en && IsInMultiplayerRun())
+                if (en && IsMultiplayerAutomationBlocked())
                 {
                     _autoPlay.Enabled = false;
                     _autoPlay.ResetPending();
@@ -214,7 +214,7 @@ public sealed class AdvisorLoop : IDisposable
         _settings.Changed = () =>
         {
             _autoPlay.ApplyConfig(_cfg);
-            if (IsInMultiplayerRun() && _autoPlay.Enabled)
+            if (IsMultiplayerAutomationBlocked() && _autoPlay.Enabled)
             {
                 _autoPlay.Enabled = false;
                 _autoPlay.ResetPending();
@@ -357,6 +357,11 @@ public sealed class AdvisorLoop : IDisposable
         return state != null && state.Players.Count > 1;
     }
 
+    private bool IsMultiplayerAutomationBlocked() => IsInMultiplayerRun() && !_cfg.MultiplayerAutoplayEnabled;
+
+    /// <summary>True only when the experimental multiplayer automation (test) switch is on.</summary>
+    public bool MultiplayerAutomationEnabled => _cfg.MultiplayerAutoplayEnabled;
+
     private void RefreshBackgroundGuard()
     {
         BackgroundGuard.SetActive(_cfg.BackgroundKeepAlive && _autoPlay.Enabled);
@@ -394,7 +399,7 @@ public sealed class AdvisorLoop : IDisposable
                 _runPwin = null;
                 _topBarWinRate.SetWinRate(null);
             }
-            if (IsInMultiplayerRun() && _autoPlay.Enabled)
+            if (IsMultiplayerAutomationBlocked() && _autoPlay.Enabled)
             {
                 _autoPlay.Enabled = false;
                 _autoPlay.ResetPending();
@@ -444,7 +449,7 @@ public sealed class AdvisorLoop : IDisposable
                 UpdateMismatchWarning();
                 ConnectionStatus(null);
             }
-            _autoPlay.Tick(this, now, paused: _settings.Visible || mismatchPaused || _modelSwitching || IsInMultiplayerRun());
+            _autoPlay.Tick(this, now, paused: _settings.Visible || mismatchPaused || _modelSwitching || IsMultiplayerAutomationBlocked());
             if (didStep)
             {
                 _lastError = "";
@@ -1018,13 +1023,13 @@ public sealed class AdvisorLoop : IDisposable
             Render();
         }
         bool modHeld = Input.IsKeyPressed(Key.Shift) || Input.IsKeyPressed(Key.Ctrl) || Input.IsKeyPressed(Key.Alt);
-        if (a && !_assistDown && _cfg.AssistClickEnabled && !IsInMultiplayerRun())
+        if (a && !_assistDown && _cfg.AssistClickEnabled && !IsMultiplayerAutomationBlocked())
         {
             AssistTop();
         }
         if (ap && !_autoplayDown && !(IsInMultiplayerRun() && modHeld))
         {
-            if (IsInMultiplayerRun())
+            if (IsMultiplayerAutomationBlocked())
             {
                 _autoPlay.Enabled = false;
                 _autoPlay.ResetPending();
@@ -1065,7 +1070,7 @@ public sealed class AdvisorLoop : IDisposable
     /// <summary>Applies the recommended action of the current decision (only when assist_click_enabled is true).</summary>
     public bool AssistTop()
     {
-        if (IsInMultiplayerRun())
+        if (IsMultiplayerAutomationBlocked())
         {
             return false;
         }

@@ -17,7 +17,8 @@
 - **每名玩家本地预测**：每个客户端独立运行本地 Python 推理服务，只分析和建议自己控制的席位；主机不承担其他玩家的推理。
 - **默认关闭的实验功能**：配置项 `multiplayer_advisor_enabled` 默认 `false`，可在游戏内 `F11` 设置中实时开启。
 - **单机行为不变**：单人模式下扫描、观测编码、`F9` / `F10` 行为保持上游 `v1.9.0` 逻辑。
-- **多人只读**：多人模式中强制禁用 `F9` 单步辅助点击、`F10` 自动爬塔、自动领奖、自动结束回合和自动重开。
+- **多人默认只读**：多人模式中默认禁用 `F9` 单步辅助点击、`F10` 自动爬塔、自动领奖、自动结束回合和自动重开。
+- **高风险测试开关**：`multiplayer_autoplay_enabled`（默认 `false`）用于自动化测试；开启后允许多人的 `F9` / `F10` 自动操作，可能导致不同步或误操作，普通游玩请保持关闭。
 - **公平视角**：只读取公开可见状态，不读取抽牌顺序、RNG 种子或未揭示房间，不修改游戏规则或存档。
 
 > 现有 SpireNet 权重是在单人数据上训练的，本适配不会重新训练模型。多人模式下的建议属于**实验性参考**，请不要完全依赖模型输出。
@@ -68,9 +69,9 @@
 - 每个玩家使用独立的服务端 `game` key，隔离 `UXGuard` / `CycleBan` 等推理状态；
 - 过期请求的回复会被丢弃，避免旧建议重新渲染。
 
-### 5. 只读保护
+### 5. 只读保护与多人自动化测试开关
 
-多人模式下以下操作被强制禁用，且无法通过快捷键或设置重新开启：
+多人模式下默认强制禁用以下操作，且无法通过快捷键或设置重新开启：
 
 - `F9` 单步辅助点击
 - `F10` 自动爬塔
@@ -79,6 +80,12 @@
 - 自动重开
 
 `F6` 高亮、`F7` 详情、`F8` HUD、`F11` 设置仍可正常使用；顶栏实时胜率也会在启用多人建议后显示。
+
+如需在多人模式中做自动化测试，可在配置文件或 `F11` 中开启 **多人自动操作(测试/高风险)** / `multiplayer_autoplay_enabled`：
+
+- 开启后，多人局中允许 `F9` 辅助点击与 `F10` 自动执行当前本地席位的建议动作；
+- 自动重开仍只在单人模式生效，不会从多人局自动创建单人局；
+- 联机同步与动作竞争由游戏本身处理，Mod 不提供跨玩家排序；不同步、误点、清空存档等风险由测试者自行承担。
 
 ---
 
@@ -141,13 +148,15 @@ powershell -ExecutionPolicy Bypass -File scripts\build_mod.ps1 -Install
 
 1. 进入游戏，按 `F11` 打开设置。
 2. 开启 **多人只读建议(实验)** / **Co-op Advice (Exp.)**。
-3. 也可以在配置文件中设置：
+3. 如需多人自动化测试，再开启 **多人自动操作(测试/高风险)** / `multiplayer_autoplay_enabled`。
+4. 也可以在配置文件中设置：
 
    ```json
-   "multiplayer_advisor_enabled": true
+   "multiplayer_advisor_enabled": true,
+   "multiplayer_autoplay_enabled": true
    ```
 
-开关支持在多人对局中实时切换，无需重启游戏。
+开关支持在多人对局中实时切换，无需重启游戏。自动化测试开关风险较高，请在测试配置中使用。
 
 ### 运行逻辑
 
@@ -171,8 +180,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build_mod.ps1 -Install
 | `F6` | 开关画面 Top-K 高亮 |
 | `F7` | 展开/收起 HUD 详情 |
 | `F8` | 显示/隐藏 HUD |
-| `F9` | 单步辅助点击（仅单人可用，多人强制禁用） |
-| `F10` | 开关自动爬塔（仅单人可用，多人强制禁用） |
+| `F9` | 单步辅助点击（多人需开启 `multiplayer_autoplay_enabled`） |
+| `F10` | 开关自动操作（多人需开启 `multiplayer_autoplay_enabled`） |
 | `F11` | 打开/关闭设置面板 |
 
 ---
@@ -198,6 +207,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_mod.ps1 -Install
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `multiplayer_advisor_enabled` | `false` | 多人只读建议实验开关 |
+| `multiplayer_autoplay_enabled` | `false` | 高风险测试开关：允许多人 `F9`/`F10` 自动操作 |
 | `server_host` / `server_port` | `127.0.0.1` / `47800` | 本地推理服务地址 |
 | `auto_manage_server` | `true` | 自动启停本地 Python 推理服务 |
 | `models_dir` | `""` | 自定义模型目录，留空使用默认目录 |
@@ -206,8 +216,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build_mod.ps1 -Install
 | `scan_interval_ms` | `100` | 决策扫描间隔（毫秒） |
 | `top_n` / `top_p` | `8` / `1.0` | HUD 最多动作数 / 累计概率过滤 |
 | `highlight_enabled` / `highlight_top_k` | `true` / `3` | 画面高亮开关与数量 |
-| `assist_click_enabled` | `false` | 单人 F9 辅助点击开关 |
-| `autoplay_enabled` | `false` | 单人 F10 自动爬塔开关 |
+| `assist_click_enabled` | `false` | F9 辅助点击开关 |
+| `autoplay_enabled` | `false` | F10 自动操作开关 |
 | `autoplay_auto_restart` | `false` | 单人对局结束后自动重开 |
 | `log_decisions` / `dump_frames` | `false` / `false` | 调试日志 / 原始观测帧转储 |
 
@@ -219,7 +229,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_mod.ps1 -Install
 
 - 现有 `.pt` 权重未在多人模式数据上训练，多人建议的准确性未经训练流程验证。
 - 目前以原生 2–4 人合作为主要支持目标；>4 人房间（搭配 Remove Multiplayer Player Limit 等扩展 Mod）属于 best-effort，未做质量保证。
-- 多人模式不提供 F9 辅助点击、F10 自动爬塔和单人复盘接管。
+- 多人模式默认不提供 F9 辅助点击和 F10 自动操作；仅当显式开启 `multiplayer_autoplay_enabled` 时用于自动化测试，不提供单人复盘接管。
 - 队友的部分主机私有状态（例如完整的每人投票账本、就绪位等）客户端无法精确读取，会按未知/中性值处理。
 - 某些多人专属卡牌、遗物或 Mod 角色没有对应的 SpireNet 训练数据，模型可能只能看到 `[UNK]` 或给出有限质量的建议。
 

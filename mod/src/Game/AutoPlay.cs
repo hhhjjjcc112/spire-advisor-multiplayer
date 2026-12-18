@@ -182,8 +182,9 @@ public sealed class AutoPlay
             _lastRunWasCoop = observedRun.Players.Count > 1;
         }
 
-        // Hard safety guard: Auto-Play (and auto-restart) must never execute in multiplayer.
-        if (observedRun != null && observedRun.Players.Count > 1)
+        // Safety guard: Auto-Play stays blocked in multiplayer unless the experimental test switch is enabled.
+        // Auto-restart remains single-player-only even when in-run multiplayer automation is enabled.
+        if (observedRun != null && observedRun.Players.Count > 1 && !loop.MultiplayerAutomationEnabled)
         {
             if (Enabled)
             {
@@ -379,7 +380,7 @@ public sealed class AutoPlay
         }
 
         ScanResult? scan = loop.LastScan;
-        if (scan == null || scan.State is ScanState.NoRun or ScanState.Multiplayer or ScanState.Busy || scan.IsMultiplayer)
+        if (scan == null || scan.State is ScanState.NoRun or ScanState.Multiplayer or ScanState.Busy)
         {
             _pendingSig = 0;
             return;

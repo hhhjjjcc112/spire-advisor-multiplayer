@@ -328,6 +328,11 @@ public sealed class SettingsPanel : IDisposable
             v => { _cfg.MultiplayerAdvisorEnabled = v; NotifyChanged(immediateSave: true); },
             expand: false);
 
+        AddTogglePill(toggleFlow, zh ? "多人自动操作(测试/高风险)" : "Co-op Automation (Test/Risky)",
+            () => _cfg.MultiplayerAutoplayEnabled,
+            v => { _cfg.MultiplayerAutoplayEnabled = v; NotifyChanged(immediateSave: true); },
+            expand: false);
+
         AddTogglePill(toggleFlow, zh ? $"画面高亮 ({cfg.HighlightKey})" : $"Highlights ({cfg.HighlightKey})",
             () => _cfg.HighlightEnabled,
             v => { _cfg.HighlightEnabled = v; NotifyChanged(immediateSave: true); },
@@ -449,8 +454,8 @@ public sealed class SettingsPanel : IDisposable
             compact: true);
 
         MakeLabel(body, zh
-            ? "多人模式仅为本机玩家提供只读建议；联机中 F9/F10 自动操作禁用；现有模型未在联机数据上训练，仅供参考。"
-            : "Co-op advice is local-player-only and read-only; F9/F10 automation is disabled in multiplayer; existing models were not trained on co-op data.",
+            ? "多人建议仅针对本机玩家；默认禁用 F9/F10；开启「多人自动操作(测试)」会允许联机自动点击，可能导致不同步或误操作；现有模型未在联机数据上训练，仅供参考。"
+            : "Co-op advice is local-player-only; F9/F10 are disabled by default; enabling Co-op Automation (Test) allows automated clicks in co-op and may cause desync/misclicks; existing models were not trained on co-op data.",
             11, Hud.Muted);
 
         // ---- Section 3: Custom Speed Presets (TODO #2) ----
