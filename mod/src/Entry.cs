@@ -56,6 +56,7 @@ public static class Entry
                 ? Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "SpireAdvisor")
                 : envLogDir;
             DataDir = dataDir;
+            LocalTestMode.ConfigureFromArgs(System.Environment.GetCommandLineArgs());
             Log.Open(dataDir);
 
             string configPath = ResolveConfigPath(ModDir, dataDir);
@@ -68,7 +69,18 @@ public static class Entry
                 Log.Warn($"config load failed ({configPath}), using defaults: {ce.Message}");
                 Config = new Config();
             }
-            Log.Info($"SpireAdvisor {Version} init: mod dir {ModDir}, data dir {dataDir}, config {configPath}, server {Config.ServerHost}:{Config.ServerPort}, autoManage={Config.AutoManageServer}");
+            if (LocalTestMode.Enabled)
+            {
+                // FastMP test instances always talk to their own local sidecar on the slot's fixed port.
+                Config.ServerHost = "127.0.0.1";
+                Config.AutoManageServer = true;
+            }
+            int shownPort = LocalTestMode.Enabled ? LocalTestMode.Port : Config.ServerPort;
+            Log.Info($"SpireAdvisor {Version} init: mod dir {ModDir}, data dir {dataDir}, config {configPath}, server {Config.ServerHost}:{shownPort}, autoManage={Config.AutoManageServer}");
+            if (LocalTestMode.Enabled)
+            {
+                Log.Info($"local test mode (FastMP): slot={LocalTestMode.SlotLabel} port={LocalTestMode.Port} pid={LocalTestMode.Pid} log={Log.Dir}");
+            }
 
             // Start the managed local Python server early in the background so it warms up while the game boots.
             Server = new ManagedServer(Config, ModDir, dataDir);

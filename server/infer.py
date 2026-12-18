@@ -1974,37 +1974,48 @@ class AdvisorEngine:
         return st
 
     def hello(self) -> dict[str, Any]:
-        with self.lock:
+        # Deliberately lock-free: the probe/handshake hello must stay responsive while a long inference forward
+        # holds self.lock. Attributes are read as single references/snapshots; a concurrent model switch publishes
+        # a complete LoadedModel object atomically when it assigns self.model.
+        try:
             avail_models = self.list_available_models(refresh=False)
-            m = self.model
-            tc = m.tok.config
-            c_hash = 0 if m.catalog is None else int(m.catalog.hash)
-            return {
-                "ok": True,
-                "server": "advisor/1",
-                "server_version": "1.8.0",
-                "reset_flags": int(m.reset_flags),
-                "model": m.summary(),
-                "model_file": m.ckpt_path.name,
-                "model_character": m.effective_character,
-                "model_is_dread": bool(m.is_dread),
-                "selection_mode": self.selection_mode,
-                "selected_model": self.selected_model,
-                "device": str(m.device),
-                "vocab_hash": int(m.vocab.hash),
-                "vocab_hash_hex": hex32(m.vocab.hash),
-                "catalog_hash": c_hash,
-                "catalog_hash_hex": hex32(c_hash),
-                "rules_mode": tc.rules_mode,
-                "floors_scale": m.floors_scale,
-                "ux_guard_enabled": self.ux_guard_enabled,
-                "ux_guard_stats": self.ux_guard.stats.as_dict(),
-                "auto_switch_models": self.auto_switch_models,
-                "auto_switch_error": self.last_auto_switch_error,
-                "available_character_models": {k: p.name for k, p in sorted(self.char_ckpts.items())},
-                "available_dread_character_models": {k: p.name for k, p in sorted(self.dread_char_ckpts.items())},
-                "available_models": avail_models,
-            }
+        except Exception:
+            avail_models = []
+        m = self.model
+        tc = m.tok.config
+        c_hash = 0 if m.catalog is None else int(m.catalog.hash)
+        char_ckpts = dict(self.char_ckpts)
+        dread_ckpts = dict(self.dread_char_ckpts)
+        try:
+            ux_stats = self.ux_guard.stats.as_dict()
+        except Exception:
+            ux_stats = {}
+        return {
+            "ok": True,
+            "server": "advisor/1",
+            "server_version": "1.8.0",
+            "reset_flags": int(m.reset_flags),
+            "model": m.summary(),
+            "model_file": m.ckpt_path.name,
+            "model_character": m.effective_character,
+            "model_is_dread": bool(m.is_dread),
+            "selection_mode": self.selection_mode,
+            "selected_model": self.selected_model,
+            "device": str(m.device),
+            "vocab_hash": int(m.vocab.hash),
+            "vocab_hash_hex": hex32(m.vocab.hash),
+            "catalog_hash": c_hash,
+            "catalog_hash_hex": hex32(c_hash),
+            "rules_mode": tc.rules_mode,
+            "floors_scale": m.floors_scale,
+            "ux_guard_enabled": self.ux_guard_enabled,
+            "ux_guard_stats": ux_stats,
+            "auto_switch_models": self.auto_switch_models,
+            "auto_switch_error": self.last_auto_switch_error,
+            "available_character_models": {k: p.name for k, p in sorted(char_ckpts.items())},
+            "available_dread_character_models": {k: p.name for k, p in sorted(dread_ckpts.items())},
+            "available_models": avail_models,
+        }
 
     def reset_game(self, game: str) -> dict[str, Any]:
         if not isinstance(game, str) or not game:

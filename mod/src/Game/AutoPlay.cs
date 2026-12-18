@@ -66,6 +66,11 @@ public sealed class AutoPlay
     private bool _awaitingExecOutcome;
     private bool _lastAttemptCountedFailure;
     private int _consecutiveFailures;
+    private int _transientRetryCount;
+    private double _retryNotBeforeMs;
+    private double _circuitOpenUntilMs;
+    private int _hardFailureWindowCount;
+    private double _lastHardFailureMs = -10000;
     private ulong _failTrackSig;
     private double _lastFtueDismissMs = -10000;
     private double _lastAncientAdvanceMs = -10000;
@@ -145,7 +150,21 @@ public sealed class AutoPlay
         _awaitingExecOutcome = false;
         _lastAttemptCountedFailure = false;
         _consecutiveFailures = 0;
+        _transientRetryCount = 0;
+        _retryNotBeforeMs = 0;
+        _circuitOpenUntilMs = 0;
+        _hardFailureWindowCount = 0;
+        _lastHardFailureMs = -10000;
         _failTrackSig = 0;
+    }
+
+    private void ScheduleTransientRetry(double nowMs, string reason)
+    {
+        _transientRetryCount++;
+        double delay = Math.Min(350.0 * Math.Pow(2, Math.Min(_transientRetryCount - 1, 4)), 4000.0);
+        _retryNotBeforeMs = Math.Max(_retryNotBeforeMs, nowMs + delay);
+        _pendingSig = 0;
+        Log.Info($"autoplay transient retry {_transientRetryCount} in {delay:0}ms: {reason}");
     }
 
     private void TripCircuitBreaker(string reasonZh, string reasonEn)
@@ -323,18 +342,32 @@ public sealed class AutoPlay
             loop.RequestImmediateScan();
             if (Assist.Failed > _failedBeforeExec)
             {
-                _consecutiveFailures++;
                 _lastAttemptCountedFailure = true;
-                // A failed action did not take effect. Do not let the anti-double-click guard make a recoverable
-                // UI timing failure (e.g. shop inventory not ready in multiplayer) wait 3.5s; allow the next
-                // fresh decision to retry after the normal pacing delay instead.
                 _lastExecSig = 0;
-                if (_consecutiveFailures >= 5)
+                if (Assist.LastFailureTransient)
                 {
-                    TripCircuitBreaker(
-                        "自动运行已暂停：连续 5 次点击失败，请手动处理当前界面",
-                        "Auto-play paused: 5 consecutive action failures — please handle the current screen");
-                    return;
+                    // Button temporarily unclickable / UI still syncing: do not count toward the hard-failure
+                    // circuit breaker; use an extended retry backoff instead.
+                    ScheduleTransientRetry(nowMs, "button/UI not ready");
+                }
+                else
+                {
+                    _consecutiveFailures++;
+                    if (nowMs - _lastHardFailureMs > 1000.0)
+                    {
+                        _hardFailureWindowCount = 0;
+                    }
+                    _lastHardFailureMs = nowMs;
+                    _hardFailureWindowCount++;
+                    if (_hardFailureWindowCount >= 5)
+                    {
+                        // Recoverable breaker: pause actions briefly, but keep Auto-Play enabled so a UI change
+                        // or the cooldown expiry automatically resumes it.
+                        _hardFailureWindowCount = 0;
+                        _consecutiveFailures = 0;
+                        _circuitOpenUntilMs = nowMs + 1500.0;
+                        Log.Warn("autoplay circuit opened for 1.5s after 5 hard failures within 1s; will auto-resume on UI change or cooldown");
+                    }
                 }
             }
             else
@@ -454,7 +487,27 @@ public sealed class AutoPlay
         {
             _failTrackSig = sig;
             _consecutiveFailures = 0;
+            _transientRetryCount = 0;
+            _retryNotBeforeMs = 0;
+            _circuitOpenUntilMs = 0;
+            _hardFailureWindowCount = 0;
+            _lastHardFailureMs = -10000;
             _lastAttemptCountedFailure = false;
+        }
+
+        if (nowMs < _retryNotBeforeMs)
+        {
+            _pendingSig = 0;
+            return;
+        }
+        if (_circuitOpenUntilMs > 0)
+        {
+            if (nowMs < _circuitOpenUntilMs)
+            {
+                _pendingSig = 0;
+                return;
+            }
+            _circuitOpenUntilMs = 0;
         }
 
         // Anti-double-click guard: never re-fire the exact same decision signature within DoubleClickGuardMs.
@@ -493,14 +546,13 @@ public sealed class AutoPlay
 
         if (sig == _lastExecSig && !_lastAttemptCountedFailure)
         {
-            _consecutiveFailures++;
-            if (_consecutiveFailures >= 5)
-            {
-                TripCircuitBreaker(
-                    $"自动运行已暂停：同一操作连续 5 次未生效（{_plannedLabel}），请手动处理",
-                    $"Auto-play paused: action did not advance after 5 retries ({_plannedLabel})");
-                return;
-            }
+            // The click API returned success but the screen did not advance within the guard window (common in
+            // co-op while the host/UI transition is still syncing). Treat as transient with extended backoff; the
+            // failure track resets automatically as soon as the decision/UI changes.
+            _lastExecSig = 0;
+            _lastAttemptCountedFailure = true;
+            ScheduleTransientRetry(nowMs, $"action did not advance ({_plannedLabel})");
+            return;
         }
 
         _lastExecSig = sig;

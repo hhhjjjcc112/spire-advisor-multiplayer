@@ -94,6 +94,30 @@
 - **药水目标安全**：多人单机权重适配中，`AnyPlayer` 药水在本地玩家仍为合法目标时只对自己提供使用动作，避免濒死时把防御/恢复药水误指向队友；只有本地玩家不可作为目标时才保留队友目标。HUD 也会明确显示 `-> 队友 角色 (NP)`。
 - **模型切换提示修正**：进入新角色对局时，在服务端尚未完成首次自动切换前显示“正在自动切换模型”，不再误报“模型目录未找到对应权重”；若服务端返回切换失败，会显示具体错误。
 
+### 7. 本地多实例测试模式（FastMP）
+
+仅当游戏命令行检测到 `-fastmp` 或 `-clientId <id>` 时启用，普通启动完全不受影响（仍保持单推理服务、附着已有外部服务优先）：
+
+- **固定端口**：`host` / 仅 `-fastmp` → `47800`；`-clientId 1000` → `47801`；`1001` → `47802`；`1002` → `47803`。每个实例直接启动并连接自己的推理服务，跳过附着探测，端口启动后不再变更。
+- **日志隔离**：`advisor`、`server_auto`、`server_bootstrap`、`decisions` 日志按 `-fastmp-{slot}-{pid}` 后缀分文件，例如 `advisor-fastmp-join1000-12345.log`、`server_auto-fastmp-join1000-12345.log`、`decisions-20261219-fastmp-join1000-12345.jsonl`。
+- **CPU 线程限制**：测试模式为每个推理服务设置 `OMP_NUM_THREADS` / `MKL_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `NUMEXPR_NUM_THREADS=2`，避免多实例同时推理抢满 CPU。
+- **HUD 标识**：HUD 会显示 `[FastMP host :47800]` 或 `[FastMP join1000 :47801]`，便于确认当前实例和端口。
+
+示例：
+
+```text
+SlayTheSpire2.exe -fastmp
+SlayTheSpire2.exe -fastmp -clientId 1000
+SlayTheSpire2.exe -fastmp -clientId 1001
+SlayTheSpire2.exe -fastmp -clientId 1002
+```
+
+### 8. 通用稳定性改进
+
+- **Reward Proceed 宽容等待**：点击「继续」时若按钮因合作同步尚未可点击，会等待约 2.5 秒的界面切换宽限，不再立即判失败。
+- **瞬态失败退避与可恢复熔断**：UI 暂不可点等瞬态失败按 350ms → 700ms → 1.4s → 2.8s → 4s 退避，不计入硬失败熔断；只有在 1 秒内连续 5 次硬失败才暂停动作 1.5 秒，界面变化或冷却结束会自动恢复，不再关闭 Auto-Play。
+- **探测稳健性**：端口 hello 探测超时提升到 2.5 秒并重试；服务端 `hello` 不再争用推理锁。已附着外部服务时，单次探测失败不会立即切端口另起服务，需连续探测失败或客户端实际断连才切换，避免正常场景误起第二个推理服务。
+
 ---
 
 ## 安装

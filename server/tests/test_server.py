@@ -13,6 +13,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -3496,6 +3497,30 @@ class TestParitySyncFixesV175(unittest.TestCase):
         self.assertTrue(r3["trackers_reset"])
         self.assertFalse(r3["status"]["cycle_banned"])
         self.assertEqual(r3["status"]["banned_rows"], [])
+
+    def test_hello_does_not_block_on_inference_lock(self) -> None:
+        engine = _build_tiny_engine(ux_guard=True)
+        acquired = threading.Event()
+        release = threading.Event()
+
+        def _hold_infer_lock() -> None:
+            with engine.lock:
+                acquired.set()
+                release.wait(2.0)
+
+        t = threading.Thread(target=_hold_infer_lock, daemon=True)
+        t.start()
+        self.assertTrue(acquired.wait(1.0))
+        try:
+            t0 = time.monotonic()
+            resp = engine.hello()
+            elapsed = time.monotonic() - t0
+        finally:
+            release.set()
+            t.join(1.0)
+        self.assertTrue(resp["ok"])
+        self.assertEqual(resp["server"], "advisor/1")
+        self.assertLess(elapsed, 0.5)
 
     def test_per_player_game_keys_keep_cycle_ban_trackers_isolated(self) -> None:
         engine = _build_tiny_engine(ux_guard=False)

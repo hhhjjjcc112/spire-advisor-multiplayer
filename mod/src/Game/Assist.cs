@@ -53,6 +53,9 @@ public static class Assist
 
     public static long Applied, Failed;
 
+    /// <summary>True for a UI-not-ready/unclickable Perform miss; false for an exception.</summary>
+    public static bool LastFailureTransient { get; private set; } = true;
+
     public static void Apply(Decision d, int index)
     {
         if (Running)
@@ -77,12 +80,14 @@ public static class Assist
             else
             {
                 Failed++;
+                LastFailureTransient = true;
                 Log.Warn($"assist: could not perform {kind} {a.Verb} '{label}'");
             }
         }
         catch (Exception e)
         {
             Failed++;
+            LastFailureTransient = false;
             Log.Error($"assist: {kind} {a.Verb} '{label}' threw {e}");
         }
         finally
@@ -430,7 +435,7 @@ public static class Assist
         switch (kind)
         {
             case DecisionKind.Reward:
-                return Reward(a);
+                return await Reward(a);
             case DecisionKind.CardReward:
                 return CardReward(a);
             case DecisionKind.CardSelect:
@@ -473,7 +478,7 @@ public static class Assist
         return true;
     }
 
-    private static bool Reward(LegalAction a)
+    private static async Task<bool> Reward(LegalAction a)
     {
         if (NOverlayStack.Instance?.Peek() is not NRewardsScreen screen)
         {
@@ -481,7 +486,19 @@ public static class Assist
         }
         if (a.Verb == Verb.Proceed)
         {
-            if (!Clickable(screen._proceedButton))
+            // In co-op the reward screen can appear before its Proceed button finishes syncing/enabling.
+            // Give the UI transition a short grace window instead of reporting an immediate click failure.
+            ulong deadline = Time.GetTicksMsec() + 2500;
+            while (GodotObject.IsInstanceValid(screen)
+                && NOverlayStack.Instance?.Peek() == screen
+                && !Clickable(screen._proceedButton)
+                && Time.GetTicksMsec() < deadline)
+            {
+                await Frames(2);
+            }
+            if (!GodotObject.IsInstanceValid(screen)
+                || NOverlayStack.Instance?.Peek() != screen
+                || !Clickable(screen._proceedButton))
             {
                 return false;
             }

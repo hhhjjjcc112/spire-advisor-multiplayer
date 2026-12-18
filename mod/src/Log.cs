@@ -15,16 +15,30 @@ public static class Log
     {
         lock (_lock)
         {
+            string primary = Path.Combine(dir, "advisor" + LocalTestMode.LogSuffix + ".log");
             try
             {
                 Dir = dir;
                 Directory.CreateDirectory(dir);
                 _w?.Dispose();
-                _w = new StreamWriter(Path.Combine(dir, "advisor.log"), append: true) { AutoFlush = true };
+                _w = new StreamWriter(primary, append: true) { AutoFlush = true };
             }
             catch (Exception e)
             {
-                try { Console.WriteLine("[SpireAdvisor] ERROR Log.Open failed: " + e.Message); } catch { }
+                // In normal mode a concurrent second instance may hold advisor.log; fall back to a PID file so
+                // client-side events are never lost entirely.
+                try
+                {
+                    if (LocalTestMode.LogSuffix.Length == 0)
+                    {
+                        _w?.Dispose();
+                        _w = new StreamWriter(Path.Combine(dir, $"advisor-{Environment.ProcessId}.log"), append: true) { AutoFlush = true };
+                    }
+                }
+                catch
+                {
+                    try { Console.WriteLine("[SpireAdvisor] ERROR Log.Open failed: " + e.Message); } catch { }
+                }
             }
         }
     }

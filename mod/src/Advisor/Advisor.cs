@@ -54,6 +54,7 @@ public sealed class AdvisorLoop : IDisposable
     private long _pendingSelectSerial;
     private bool _modelSwitching;
     private bool _autoPlayMismatchPaused;
+    private bool _lastReportedClientConnected;
     private int _rfMismatchStreak;
     private int _lastMismatchRf;
     private double _lastFrameMs;
@@ -394,6 +395,11 @@ public sealed class AdvisorLoop : IDisposable
             CheckReconnect();
             PollControlReplies();
             PollReply();
+            if (_server != null && _client.Connected != _lastReportedClientConnected)
+            {
+                _lastReportedClientConnected = _client.Connected;
+                _server.NotifyClientConnection(_client.Connected);
+            }
             if (!_client.Connected && _runPwin.HasValue)
             {
                 _runPwin = null;
@@ -1467,7 +1473,7 @@ public sealed class AdvisorLoop : IDisposable
             ["chosen_label"] = action >= 0 && action < _askedLabels.Count ? _askedLabels[action] : null,
             ["agrees"] = top.Count > 0 && action >= 0 && (int)top[0]!["row"]! == action,
         };
-        File.AppendAllText(Path.Combine(Log.Dir, "decisions-" + DateTime.Now.ToString("yyyyMMdd") + ".jsonl"), line.ToJsonString() + "\n");
+        File.AppendAllText(Path.Combine(Log.Dir, "decisions-" + DateTime.Now.ToString("yyyyMMdd") + LocalTestMode.LogSuffix + ".jsonl"), line.ToJsonString() + "\n");
     }
 
     private void PollReply()
@@ -1715,6 +1721,9 @@ public sealed class AdvisorLoop : IDisposable
         string modePrefix = string.Equals(_liveSelectionMode, "manual", StringComparison.OrdinalIgnoreCase)
             ? (Labels.Chinese ? "[手动] " : "[Pin] ")
             : "";
+        string testPrefix = LocalTestMode.Enabled
+            ? $"[FastMP {LocalTestMode.Slot} :{LocalTestMode.Port}] "
+            : "";
         string mpPrefix = _shownIsMultiplayer
             ? (Labels.Chinese ? $"[联机{_shownPlayerCount}P] " : $"[Co-op {_shownPlayerCount}P] ")
             : "";
@@ -1731,14 +1740,18 @@ public sealed class AdvisorLoop : IDisposable
         {
             string formatted = Labels.FormatModelVersion(modelLabel, modelVer, proto);
             string fullTooltip = Labels.FormatModelVersion(string.IsNullOrEmpty(_liveModelFile) ? modelLabel : _liveModelFile, modelVer, proto);
-            _hud.SetModel(mpPrefix + modePrefix + formatted + autoBadge + portNote, fullTooltip);
+            _hud.SetModel(testPrefix + mpPrefix + modePrefix + formatted + autoBadge + portNote, fullTooltip);
         }
         else if (_autoPlay.Enabled)
         {
             string txt = _autoPlayMismatchPaused
                 ? (Labels.Chinese ? "自动暂停(不匹配)" : "AUTO PAUSED")
                 : (Labels.Chinese ? "自动运行" : "AUTO");
-            _hud.SetModel(txt + portNote, txt + portNote);
+            _hud.SetModel(testPrefix + txt + portNote, testPrefix + txt + portNote);
+        }
+        else if (testPrefix.Length > 0)
+        {
+            _hud.SetModel(testPrefix.Trim(), "SpireAdvisor FastMP local test instance");
         }
         else
         {
@@ -1776,7 +1789,10 @@ public sealed class AdvisorLoop : IDisposable
         string mpPrefix = _shownIsMultiplayer
             ? (Labels.Chinese ? $"[联机{_shownPlayerCount}P] " : $"[Co-op {_shownPlayerCount}P] ")
             : "";
-        _hud.SetContext(mpPrefix + (_shownState == ScanState.Auto
+        string testPrefix = LocalTestMode.Enabled
+            ? $"[FastMP {LocalTestMode.Slot} :{LocalTestMode.Port}] "
+            : "";
+        _hud.SetContext(testPrefix + mpPrefix + (_shownState == ScanState.Auto
             ? kind + (Labels.Chinese ? " · 自动推进（训练时不询问模型）" : " · auto-advanced (not asked in training)")
             : kind + _contextLine) + uxNote);
         if (reply == null)

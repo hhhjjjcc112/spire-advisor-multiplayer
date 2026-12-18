@@ -127,6 +127,9 @@ public sealed class ManagedServer : IDisposable
     private volatile string _detail = "";
     private int _effectivePort;
     private int _crashCount;
+    private int _externalProbeFailures;
+    private bool _externalClientWasConnected;
+    private bool _externalClientDisconnected;
 
     public ManagedServerState State => _state;
     public string Detail => _detail;
@@ -157,12 +160,39 @@ public sealed class ManagedServer : IDisposable
         _cfg = cfg;
         _modDir = modDir;
         _dataDir = dataDir;
-        _effectivePort = cfg.ServerPort is >= 1 and <= 65535 ? cfg.ServerPort : 47800;
+        _effectivePort = LocalTestMode.Enabled
+            ? LocalTestMode.Port
+            : (cfg.ServerPort is >= 1 and <= 65535 ? cfg.ServerPort : 47800);
         ModelsDir = string.IsNullOrWhiteSpace(cfg.ModelsDir)
             ? Path.Combine(dataDir, "models")
             : cfg.ModelsDir.Trim();
-        BootstrapLogPath = Path.Combine(dataDir, "server_bootstrap.log");
-        ServerLogPath = Path.Combine(dataDir, "server_auto.log");
+        string logSuffix = LocalTestMode.LogSuffix;
+        BootstrapLogPath = Path.Combine(dataDir, "server_bootstrap" + logSuffix + ".log");
+        ServerLogPath = Path.Combine(dataDir, "server_auto" + logSuffix + ".log");
+    }
+
+    /// <summary>
+    /// Called by the client connection monitor. While attached to an external server, an actual client disconnect
+    /// counts as a failure signal so a subsequent probe miss can detach without waiting for two consecutive misses.
+    /// </summary>
+    public void NotifyClientConnection(bool connected)
+    {
+        lock (_lock)
+        {
+            if (connected)
+            {
+                if (_state == ManagedServerState.ExternalRunning)
+                {
+                    _externalClientWasConnected = true;
+                    _externalClientDisconnected = false;
+                    _externalProbeFailures = 0;
+                }
+            }
+            else if (_externalClientWasConnected && _state == ManagedServerState.ExternalRunning)
+            {
+                _externalClientDisconnected = true;
+            }
+        }
     }
 
     private void SetEffectivePort(int port)
@@ -373,9 +403,10 @@ public sealed class ManagedServer : IDisposable
         Free,
         AdvisorServer,
         ForeignService,
+        Unresponsive,
     }
 
-    private static PortProbeResult ProbePort(string host, int port, int timeoutMs = 450)
+    private static PortProbeResult ProbePort(string host, int port, int timeoutMs = 2500)
     {
         if (string.IsNullOrWhiteSpace(host) || port <= 0 || port > 65535) return PortProbeResult.Free;
         try
@@ -383,7 +414,7 @@ public sealed class ManagedServer : IDisposable
             using TcpClient tcp = new TcpClient { NoDelay = true };
             using CancellationTokenSource cts = new CancellationTokenSource(timeoutMs);
             tcp.ConnectAsync(host.Trim(), port, cts.Token).AsTask().GetAwaiter().GetResult();
-            if (!tcp.Connected) return PortProbeResult.Free;
+            if (!tcp.Connected) return PortProbeResult.Unresponsive;
 
             using NetworkStream s = tcp.GetStream();
             s.ReadTimeout = timeoutMs;
@@ -424,18 +455,41 @@ public sealed class ManagedServer : IDisposable
             }
             return PortProbeResult.ForeignService;
         }
-        catch (SocketException)
+        catch (SocketException se) when (se.SocketErrorCode is SocketError.ConnectionRefused or SocketError.AddressNotAvailable)
         {
             return PortProbeResult.Free;
         }
+        catch (SocketException)
+        {
+            return PortProbeResult.Unresponsive;
+        }
         catch (OperationCanceledException)
         {
-            return PortProbeResult.Free;
+            return PortProbeResult.Unresponsive;
         }
         catch
         {
             return PortProbeResult.ForeignService;
         }
+    }
+
+    private static PortProbeResult ProbePortWithRetry(string host, int port, int attempts = 2, int timeoutMs = 2500)
+    {
+        PortProbeResult last = PortProbeResult.Unresponsive;
+        int tries = Math.Max(1, attempts);
+        for (int i = 0; i < tries; i++)
+        {
+            last = ProbePort(host, port, timeoutMs);
+            if (last != PortProbeResult.Unresponsive)
+            {
+                return last;
+            }
+            if (i + 1 < tries)
+            {
+                Thread.Sleep(150);
+            }
+        }
+        return last;
     }
 
     private static bool CanBindLoopback(string host, int port)
@@ -463,14 +517,14 @@ public sealed class ManagedServer : IDisposable
 
     private static int PickAvailableLoopbackPort(string host, int preferredPort)
     {
-        if (CanBindLoopback(host, preferredPort) && ProbePort(host, preferredPort, 200) == PortProbeResult.Free)
+        if (CanBindLoopback(host, preferredPort) && ProbePort(host, preferredPort, 400) == PortProbeResult.Free)
         {
             return preferredPort;
         }
         for (int delta = 1; delta <= 24; delta++)
         {
             int cand = preferredPort + delta;
-            if (cand <= 65535 && CanBindLoopback(host, cand) && ProbePort(host, cand, 200) == PortProbeResult.Free)
+            if (cand <= 65535 && CanBindLoopback(host, cand) && ProbePort(host, cand, 400) == PortProbeResult.Free)
             {
                 return cand;
             }
@@ -691,39 +745,102 @@ public sealed class ManagedServer : IDisposable
                     continue;
                 }
 
-                if (!IsLoopbackHost(_cfg.ServerHost))
+                if (LocalTestMode.Enabled)
                 {
-                    _state = ManagedServerState.ExternalRemote;
-                    _detail = $"{_cfg.ServerHost}:{_cfg.ServerPort}";
-                    _wake.WaitOne(5000);
-                    continue;
+                    // FastMP local test mode: fixed slot port, never probe/attach, never switch ports after launch.
+                    int fixedPort = LocalTestMode.Port;
+                    SetEffectivePort(fixedPort);
                 }
-
-                // Verify via protocol hello handshake before attaching passively: never mistake WSL/WinNAT or
-                // another local app on the same port for an external SpireAdvisor server.
-                int desiredPort = _cfg.ServerPort is >= 1 and <= 65535 ? _cfg.ServerPort : 47800;
-                if (!IsOwnedRunning)
+                else
                 {
-                    PortProbeResult probe = ProbePort(_cfg.ServerHost, desiredPort);
-                    if (probe == PortProbeResult.AdvisorServer)
+                    if (!IsLoopbackHost(_cfg.ServerHost))
                     {
-                        SetEffectivePort(desiredPort);
-                        if (_state != ManagedServerState.ExternalRunning)
-                        {
-                            Log.Info($"managed server: verified external advisor server on {_cfg.ServerHost}:{desiredPort}; attaching passively");
-                        }
-                        _state = ManagedServerState.ExternalRunning;
-                        _detail = "";
-                        _wake.WaitOne(15000);
+                        _state = ManagedServerState.ExternalRemote;
+                        _detail = $"{_cfg.ServerHost}:{_cfg.ServerPort}";
+                        _wake.WaitOne(5000);
                         continue;
                     }
-                    int launchPort = desiredPort;
-                    if (probe == PortProbeResult.ForeignService || !CanBindLoopback(_cfg.ServerHost, desiredPort))
+
+                    // Verify via protocol hello handshake before attaching passively: never mistake WSL/WinNAT or
+                    // another local app on the same port for an external SpireAdvisor server.
+                    int desiredPort = _cfg.ServerPort is >= 1 and <= 65535 ? _cfg.ServerPort : 47800;
+                    if (_state == ManagedServerState.ExternalRunning && !IsOwnedRunning)
                     {
-                        launchPort = PickAvailableLoopbackPort(_cfg.ServerHost, desiredPort);
-                        Log.Warn($"managed server: port {desiredPort} unavailable ({probe}); auto-switching managed server to {_cfg.ServerHost}:{launchPort}");
+                        PortProbeResult probe = ProbePortWithRetry(_cfg.ServerHost, desiredPort, attempts: 2, timeoutMs: 2500);
+                        if (probe == PortProbeResult.AdvisorServer)
+                        {
+                            lock (_lock)
+                            {
+                                _externalProbeFailures = 0;
+                                _externalClientDisconnected = false;
+                            }
+                            SetEffectivePort(desiredPort);
+                            _detail = "";
+                            _wake.WaitOne(15000);
+                            continue;
+                        }
+                        int failures;
+                        bool clientDropped;
+                        lock (_lock)
+                        {
+                            failures = ++_externalProbeFailures;
+                            clientDropped = _externalClientDisconnected;
+                        }
+                        if (failures < 2 && !clientDropped)
+                        {
+                            Log.Warn($"managed server: external probe miss {failures}/2 on {_cfg.ServerHost}:{desiredPort} ({probe}); keeping existing attachment");
+                            _wake.WaitOne(2500);
+                            continue;
+                        }
+                        Log.Warn($"managed server: external advisor server on {_cfg.ServerHost}:{desiredPort} lost (probe={probe}, misses={failures}, clientDropped={clientDropped}); detaching before fallback");
+                        lock (_lock)
+                        {
+                            _state = ManagedServerState.Idle;
+                            _detail = "";
+                            _externalProbeFailures = 0;
+                            _externalClientWasConnected = false;
+                            _externalClientDisconnected = false;
+                        }
+                        _wake.WaitOne(500);
+                        continue;
                     }
-                    SetEffectivePort(launchPort);
+                    if (!IsOwnedRunning)
+                    {
+                        PortProbeResult probe = ProbePortWithRetry(_cfg.ServerHost, desiredPort, attempts: 2, timeoutMs: 2500);
+                        if (probe == PortProbeResult.AdvisorServer)
+                        {
+                            SetEffectivePort(desiredPort);
+                            if (_state != ManagedServerState.ExternalRunning)
+                            {
+                                Log.Info($"managed server: verified external advisor server on {_cfg.ServerHost}:{desiredPort}; attaching passively");
+                            }
+                            lock (_lock)
+                            {
+                                _externalProbeFailures = 0;
+                                _externalClientWasConnected = false;
+                                _externalClientDisconnected = false;
+                            }
+                            _state = ManagedServerState.ExternalRunning;
+                            _detail = "";
+                            _wake.WaitOne(15000);
+                            continue;
+                        }
+                        if (probe == PortProbeResult.Unresponsive)
+                        {
+                            // The port did not prove it is free (e.g. a busy inference server inside an old probe
+                            // window). Do not start a competing service; retry the handshake first.
+                            Log.Warn($"managed server: probe on {_cfg.ServerHost}:{desiredPort} timed out; keeping current attachment state and retrying");
+                            _wake.WaitOne(1500);
+                            continue;
+                        }
+                        int launchPort = desiredPort;
+                        if (probe == PortProbeResult.ForeignService || !CanBindLoopback(_cfg.ServerHost, desiredPort))
+                        {
+                            launchPort = PickAvailableLoopbackPort(_cfg.ServerHost, desiredPort);
+                            Log.Warn($"managed server: port {desiredPort} unavailable ({probe}); auto-switching managed server to {_cfg.ServerHost}:{launchPort}");
+                        }
+                        SetEffectivePort(launchPort);
+                    }
                 }
 
                 string? serverDir = FindBundledServerDir();
@@ -939,6 +1056,14 @@ public sealed class ManagedServer : IDisposable
 
         psi.Environment["PYTHONUTF8"] = "1";
         psi.Environment["PYTHONUNBUFFERED"] = "1";
+        if (LocalTestMode.Enabled)
+        {
+            string threads = LocalTestMode.TestCpuThreads.ToString();
+            psi.Environment["OMP_NUM_THREADS"] = threads;
+            psi.Environment["MKL_NUM_THREADS"] = threads;
+            psi.Environment["OPENBLAS_NUM_THREADS"] = threads;
+            psi.Environment["NUMEXPR_NUM_THREADS"] = threads;
+        }
         psi.Environment.Remove("SENTRY_GODOT_LIB_PATH");
         return psi;
     }
@@ -1109,6 +1234,14 @@ public sealed class ManagedServer : IDisposable
                     ["PYTHONUTF8"] = "1",
                     ["PYTHONUNBUFFERED"] = "1",
                 };
+                if (LocalTestMode.Enabled)
+                {
+                    string threads = LocalTestMode.TestCpuThreads.ToString();
+                    envOverrides["OMP_NUM_THREADS"] = threads;
+                    envOverrides["MKL_NUM_THREADS"] = threads;
+                    envOverrides["OPENBLAS_NUM_THREADS"] = threads;
+                    envOverrides["NUMEXPR_NUM_THREADS"] = threads;
+                }
                 string[] envRemove = new[] { "SENTRY_GODOT_LIB_PATH" };
                 try
                 {
@@ -1290,7 +1423,7 @@ public sealed class ManagedServer : IDisposable
                 err = lastErrLine;
             }
 
-            bool externalOnPort = code == 3 && ProbePort(_cfg.ServerHost, launchPort) == PortProbeResult.AdvisorServer;
+            bool externalOnPort = !LocalTestMode.Enabled && code == 3 && ProbePort(_cfg.ServerHost, launchPort) == PortProbeResult.AdvisorServer;
             Log.Warn($"managed server process exited with code {code} (stage={stage}, err={err})");
 
             lock (_lock)
