@@ -325,6 +325,10 @@ public sealed class AutoPlay
             {
                 _consecutiveFailures++;
                 _lastAttemptCountedFailure = true;
+                // A failed action did not take effect. Do not let the anti-double-click guard make a recoverable
+                // UI timing failure (e.g. shop inventory not ready in multiplayer) wait 3.5s; allow the next
+                // fresh decision to retry after the normal pacing delay instead.
+                _lastExecSig = 0;
                 if (_consecutiveFailures >= 5)
                 {
                     TripCircuitBreaker(

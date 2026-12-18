@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Runs;
 using SpireHost.Driver;
 
 namespace SpireAdvisor.Decisions;
@@ -246,6 +247,28 @@ public static class Labels
         Creature c = a.Target.Creature;
         if (c.IsPlayer)
         {
+            Player? targetPlayer = c.Player;
+            Player? localPlayer = SpireAdvisor.Game.LocalSeat.Me(d.Episode?.Run);
+            if (targetPlayer != null && localPlayer != null && !ReferenceEquals(targetPlayer, localPlayer))
+            {
+                string owner = targetPlayer.Character?.Id != null
+                    ? CharacterName(targetPlayer.Character.Id.Entry)
+                    : c.Name;
+                string seat = "";
+                RunState? run = d.Episode?.Run;
+                if (run != null)
+                {
+                    for (int i = 0; i < run.Players.Count; i++)
+                    {
+                        if (ReferenceEquals(run.Players[i], targetPlayer))
+                        {
+                            seat = $" ({i + 1}P)";
+                            break;
+                        }
+                    }
+                }
+                return T(" -> 队友 ", " -> teammate ") + owner + seat;
+            }
             return T(" -> 自己", " -> self");
         }
         string name = c.Name;

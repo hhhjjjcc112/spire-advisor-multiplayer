@@ -911,8 +911,8 @@ public sealed class AdvisorLoop : IDisposable
                     : $"⚠ Auto-switch for [{runName}] failed: {_autoSwitchError} (still using [{modelName}] model)") + pausedNote;
             }
             return (zh
-                ? $"⚠ 角色与模型不匹配：当前【{runName}】，模型目录未找到对应权重，当前使用【{modelName}】模型 — 请放入对应 .pt 或按 {_cfg.SettingsKey} 手动切换"
-                : $"⚠ Character/model mismatch: playing [{runName}], no matching .pt in models/ (using [{modelName}] model) — add {runName} .pt or press {_cfg.SettingsKey}") + pausedNote;
+                ? $"⏳ 正在自动切换到【{runName}】模型（当前暂用【{modelName}】模型，首次推理后完成）— 如持续失败请检查模型目录或按 {_cfg.SettingsKey} 手动切换"
+                : $"⏳ Auto-switching to [{runName}] model (temporarily using [{modelName}], completes on first inference) — if it persists check models/ or press {_cfg.SettingsKey}") + pausedNote;
         }
         if (!string.IsNullOrEmpty(_autoSwitchError) && !string.IsNullOrEmpty(runChar))
         {
@@ -1124,6 +1124,7 @@ public sealed class AdvisorLoop : IDisposable
         _skipNextStepIncrement = false;
         _serverError = "";
         _liveFrameCharacter = "";
+        _autoSwitchError = "";
         _rfMismatchStreak = 0;
         _lastMismatchRf = 0;
         InputLog.Events.Clear();

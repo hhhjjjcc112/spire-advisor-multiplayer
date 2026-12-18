@@ -90,7 +90,7 @@ public static class CombatDecision
             {
                 return mySeat.State;
             }
-            EnumerateSeat(rm, info, mySeat, d);
+            EnumerateSeat(rm, info, mySeat, d, run.Players.Count > 1);
         }
         finally
         {
@@ -99,7 +99,7 @@ public static class CombatDecision
         return NotReady.Ready;
     }
 
-    private static void EnumerateSeat(RunManager rm, CombatContext info, CombatSeatInfo seat, Decision d)
+    private static void EnumerateSeat(RunManager rm, CombatContext info, CombatSeatInfo seat, Decision d, bool coop)
     {
         int s = seat.Seat;
         Player player = seat.Player;
@@ -165,7 +165,7 @@ public static class CombatDecision
                 if ((usage == PotionUsage.CombatOnly || usage == PotionUsage.AnyTime) && potion.PassesCustomUsabilityCheck)
                 {
                     int before = d.Actions.Count;
-                    AddPotionUses(info, d, s, player, potion, slot);
+                    AddPotionUses(info, d, s, player, potion, slot, coop);
                     usable = d.Actions.Count > before;
                 }
             }
@@ -175,7 +175,7 @@ public static class CombatDecision
         d.Add(Verb.EndTurn, s);
     }
 
-    private static void AddPotionUses(CombatContext info, Decision d, int s, Player player, PotionModel potion, GameRef slot)
+    private static void AddPotionUses(CombatContext info, Decision d, int s, Player player, PotionModel potion, GameRef slot, bool coop)
     {
         Creature self = player.Creature;
         List<Creature> creatures = info.Creatures;
@@ -193,6 +193,32 @@ public static class CombatDecision
                 }
                 break;
             case TargetType.AnyPlayer:
+                if (coop)
+                {
+                    // Existing checkpoints were trained with a single local player only. Do not let ally-throwable
+                    // potions be redirected to teammates while the local player is a valid target (e.g. near-death
+                    // self wasting defensive potions on a teammate). Only consider teammates when self is invalid.
+                    if (potion.IsValidTarget(self))
+                    {
+                        int selfIdx = IndexOf(creatures, self);
+                        if (selfIdx >= 0)
+                        {
+                            d.Add(Verb.UsePotion, s, slot, GameRef.OfCreature(self, selfIdx));
+                        }
+                    }
+                    else if (potion.CanThrowAtAlly())
+                    {
+                        for (int c = 0; c < allyCount; c++)
+                        {
+                            Creature target = creatures[c];
+                            if (target.IsPlayer && !ReferenceEquals(target, self) && potion.IsValidTarget(target))
+                            {
+                                d.Add(Verb.UsePotion, s, slot, GameRef.OfCreature(target, c));
+                            }
+                        }
+                    }
+                    break;
+                }
                 if (potion.CanThrowAtAlly())
                 {
                     for (int c = 0; c < allyCount; c++)
@@ -483,14 +509,14 @@ public static class RoomDecisions
     /// SpireHost.Driver.Rooms/Rest.cs RestHandler.Step (single seat: no MEND). Successes = the successful choices of this
     /// visit, which RestSiteSynchronizer.ChooseOption records in the run history entry of this map point (:192).
     /// </summary>
-    public static bool Rest(RunState run, Player player, RestContext context, Decision d, int actingSeat = 0)
+    public static bool Rest(RunState run, Player player, RestContext context, Decision d, int actingSeat = 0, bool onlyProceed = false)
     {
         IReadOnlyList<RestSiteOption> options = RunManager.Instance.RestSiteSynchronizer.GetOptionsForPlayer(player);
         int successes = run.CurrentMapPointHistoryEntry?.GetEntry(player.NetId).RestSiteChoices.Count ?? 0;
         context.Options = options;
         context.Successes = successes;
         d.Reset(DecisionKind.Rest, null, actingSeat: actingSeat, context: context);
-        for (int i = 0; i < options.Count; i++)
+        for (int i = 0; i < options.Count && !onlyProceed; i++)
         {
             if (!options[i].IsEnabled || options[i] is MendRestSiteOption)
             {
@@ -498,7 +524,7 @@ public static class RoomDecisions
             }
             d.Add(Verb.ChooseOption, actingSeat, GameRef.OfRestOption(options[i], i));
         }
-        if (successes > 0 || options.Count == 0)
+        if (onlyProceed || successes > 0 || options.Count == 0)
         {
             d.Add(Verb.Proceed, actingSeat);
         }

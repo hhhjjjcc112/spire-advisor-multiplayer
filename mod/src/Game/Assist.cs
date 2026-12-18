@@ -861,23 +861,92 @@ public static class Assist
             proceed.ForceClick();
             return true;
         }
-        if (inv != null && !inv.IsOpen)
+        if (inv == null || !GodotObject.IsInstanceValid(inv))
+        {
+            return false;
+        }
+        if (!inv.IsOpen)
         {
             NMerchantButton? btn = room != null ? room.MerchantButton : fake?.MerchantButton;
             if (btn != null && Clickable(btn))
             {
                 btn.ForceClick();
-                await Frames(15);
+                ulong openDeadline = Time.GetTicksMsec() + 1800;
+                while (GodotObject.IsInstanceValid(inv) && !inv.IsOpen && Time.GetTicksMsec() < openDeadline)
+                {
+                    await Frames(2);
+                }
             }
+        }
+        if (!GodotObject.IsInstanceValid(inv) || !inv.IsOpen)
+        {
+            return false;
         }
         // Issue #13: wait for any in-flight NMerchantCard.DoRelicFlash() (0.4s timer from Egg/FresnelLens)
         // before PurchaseLocalEntry clears _cardEntry.CreationResult to null.
         await AsyncActivityTracker.WaitPendingShopRelicFlashesAsync(700);
+        if (!GodotObject.IsInstanceValid(inv) || !inv.IsOpen)
+        {
+            return false;
+        }
         MerchantEntry entry = a.Source.ShopEntry;
+        // Co-op sync may replace the inventory/entries between scanning and clicking. If this action is stale,
+        // fail cleanly so AutoPlay retries from the freshly scanned shop decision instead of issuing a dead purchase.
+        if (room != null)
+        {
+            RunManager? rm = RunManager.Instance;
+            if (rm == null)
+            {
+                return false;
+            }
+            RunState? run = rm.DebugOnlyGetState();
+            Player? me = LocalSeat.Me(run);
+            MerchantInventory? modelInv = me != null && rm.MerchantSynchronizer != null ? rm.MerchantSynchronizer.GetInventoryFor(me) : null;
+            bool entryCurrent = false;
+            if (modelInv != null)
+            {
+                List<MerchantEntry> entries = modelInv.AllEntries;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (ReferenceEquals(entries[i], entry))
+                    {
+                        entryCurrent = true;
+                        break;
+                    }
+                }
+            }
+            if (!entryCurrent)
+            {
+                return false;
+            }
+        }
+        if (!entry.IsStocked || !entry.EnoughGold)
+        {
+            return false;
+        }
         // NMerchantSlot.OnSelected: the purchase entry point of the open inventory
         // NMerchantSlot.OnSelected starts the purchase and returns; a card removal then waits for its selection screen.
-        _ = TaskHelper.RunSafely(RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry));
-        return true;
+        var synchronizer = RunManager.Instance?.MerchantSynchronizer;
+        if (synchronizer == null)
+        {
+            return false;
+        }
+        if (entry is MerchantCardRemovalEntry)
+        {
+            // Card removal awaits its selection screen, which AutoPlay drives from later decisions; never block here.
+            _ = TaskHelper.RunSafely(synchronizer.PurchaseLocalEntry(entry));
+            return true;
+        }
+        try
+        {
+            await synchronizer.PurchaseLocalEntry(entry);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"assist: shop purchase failed for {entry.GetType().Name}: {e.Message}");
+            return false;
+        }
     }
 
     private static async Task<bool> Treasure(LegalAction a)

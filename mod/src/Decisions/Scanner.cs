@@ -576,18 +576,14 @@ public sealed class Scanner
                 r.Note = "rest";
                 return false;
             }
-            if (run.Players.Count > 1 && HasRestChoice(rm, run, me))
-            {
-                r.Note = "rest done";
-                return false;
-            }
             List<NRestSiteButton> restButtons = Assist.FindAll<NRestSiteButton>(rest);
             if (restButtons.Exists(b => GodotObject.IsInstanceValid(b) && !b.IsQueuedForDeletion() && b._executingOption))
             {
                 r.Note = "rest";
                 return false;
             }
-            if (!RoomDecisions.Rest(run, me, _rest, _d, localSeat))
+            bool onlyProceed = run.Players.Count > 1 && HasRestChoice(rm, run, me);
+            if (!RoomDecisions.Rest(run, me, _rest, _d, localSeat, onlyProceed))
             {
                 r.Note = "rest";
                 return false;
