@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
@@ -197,18 +199,47 @@ public sealed class FrameSource
     }
 
     /// <summary>Encodes an OBS frame; the bytes are copied (the encoder reuses its buffer).</summary>
-    public byte[] Encode(Decision d, int episodeId, int stepId, int autoSteps)
+    public byte[] Encode(Decision d, int episodeId, int stepId, int autoSteps, Player? soloPlayer = null)
     {
         if (!DrawKnowledgeTracker.IsFullyInstalled)
         {
             Encoder.Options.KnownDrawPositions = false;
             d.Episode?.DrawKnowledge.Clear();
         }
-        using (PreviewCloneGuard.Enter(d))
+        bool savedKnownDraw = Encoder.Options.KnownDrawPositions;
+        bool hideDrawKnowledge = false;
+        if (soloPlayer != null)
         {
-            Encoder.EncodeDecision(d, episodeId, stepId, autoSteps);
+            try
+            {
+                hideDrawKnowledge = !LocalContext.IsMe(soloPlayer);
+            }
+            catch
+            {
+                hideDrawKnowledge = true;
+            }
         }
-        return Encoder.Payload.ToArray();
+        Encoder.SoloPlayer = soloPlayer;
+        if (hideDrawKnowledge)
+        {
+            Encoder.Options.KnownDrawPositions = false;
+        }
+        try
+        {
+            using (PreviewCloneGuard.Enter(d))
+            {
+                Encoder.EncodeDecision(d, episodeId, stepId, autoSteps);
+            }
+            return Encoder.Payload.ToArray();
+        }
+        finally
+        {
+            Encoder.SoloPlayer = null;
+            if (hideDrawKnowledge)
+            {
+                Encoder.Options.KnownDrawPositions = savedKnownDraw;
+            }
+        }
     }
 
     /// <summary>A content hash of a frame without the words that change between identical states (episode, step, auto steps, host time).</summary>

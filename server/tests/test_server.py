@@ -3497,6 +3497,35 @@ class TestParitySyncFixesV175(unittest.TestCase):
         self.assertFalse(r3["status"]["cycle_banned"])
         self.assertEqual(r3["status"]["banned_rows"], [])
 
+    def test_per_player_game_keys_keep_cycle_ban_trackers_isolated(self) -> None:
+        engine = _build_tiny_engine(ux_guard=False)
+        m = engine.model
+        vh = m.vocab.hash
+        ch = m.catalog.hash if m.catalog is not None else 0
+
+        f_ev1 = _pack_obs_frame(
+            vocab_hash=vh, catalog_hash=ch, episode_id=10, step_id=1,
+            kind=int(S.Kind.EVENT), in_combat=False, floor=4,
+            actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.CHOOSE_OPTION), 1)],
+            creatures=[(0, 1, 60, 0)],
+        )
+        f_ev2 = bytearray(f_ev1)
+        struct.pack_into("<i", f_ev2, int(S.H.STEP_ID) * 4, 2)
+
+        r1 = engine.infer(req_id=1, game="g-p1", frame_bytes=f_ev1)
+        r2 = engine.infer(req_id=2, game="g-p1", frame_bytes=bytes(f_ev2), prev_action=0, prev_step_id=1)
+        self.assertTrue(r1["ok"])
+        self.assertTrue(r2["ok"])
+        self.assertEqual(r2["status"]["banned_rows"], [0])
+
+        # A different seat/player game key must not inherit p1's last response or CycleBan rows.
+        o1 = engine.infer(req_id=3, game="g-p2", frame_bytes=f_ev1)
+        o2 = engine.infer(req_id=4, game="g-p2", frame_bytes=bytes(f_ev2), prev_action=1, prev_step_id=1)
+        self.assertTrue(o1["ok"])
+        self.assertTrue(o2["ok"])
+        self.assertFalse(o1["trackers_reset"])
+        self.assertEqual(o2["status"]["banned_rows"], [1])
+
     def test_same_n_tables_reset_flags_header_mismatch(self) -> None:
         engine = _build_tiny_engine(ux_guard=False)
         m = engine.model

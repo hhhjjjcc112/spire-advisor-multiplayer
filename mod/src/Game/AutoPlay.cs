@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Nodes;
@@ -78,6 +79,8 @@ public sealed class AutoPlay
     private bool _restarting;
     private RunState? _handledGameOverRun;
     private NMerchantInventory? _openedShopInventory;
+    private bool _lastRunWasCoop;
+    private bool _coopWarned;
     private string _lastRunCharacter = "";
     private int _lastRunAscension = -1;
     private GameMode _lastRunGameMode = GameMode.None;
@@ -163,7 +166,9 @@ public sealed class AutoPlay
         RunState? observedRun = RunManager.Instance.DebugOnlyGetState();
         if (observedRun != null && observedRun.Players.Count > 0)
         {
-            string? entry = observedRun.Players[0].Character?.Id.Entry;
+            Player? me = LocalSeat.Me(observedRun);
+            Player target = me ?? observedRun.Players[0];
+            string? entry = target.Character?.Id.Entry;
             if (!string.IsNullOrWhiteSpace(entry))
             {
                 _lastRunCharacter = entry.ToUpperInvariant();
@@ -173,8 +178,29 @@ public sealed class AutoPlay
             {
                 _lastRunGameMode = observedRun.GameMode;
             }
-            _lastRunRotatingDread = observedRun.Players[0].ExtraFields?.IsPlayingRotatingCharacter ?? false;
+            _lastRunRotatingDread = target.ExtraFields?.IsPlayingRotatingCharacter ?? false;
+            _lastRunWasCoop = observedRun.Players.Count > 1;
         }
+
+        // Hard safety guard: Auto-Play (and auto-restart) must never execute in multiplayer.
+        if (observedRun != null && observedRun.Players.Count > 1)
+        {
+            if (Enabled)
+            {
+                Enabled = false;
+                Log.Info("autoplay: force-disabled in multiplayer run");
+            }
+            if (!_coopWarned)
+            {
+                _coopWarned = true;
+                Log.Info("autoplay: ignored in multiplayer (advice-only)");
+            }
+            ResetPending();
+            _hasMousePos = false;
+            _lastClearedHoverControl = null;
+            return;
+        }
+        _coopWarned = false;
 
         if (!Enabled)
         {
@@ -228,7 +254,7 @@ public sealed class AutoPlay
             _pendingSig = 0;
             _menuSeenMs = -1;
             _openedShopInventory = null;
-            if (!AutoRestart || ReferenceEquals(_handledGameOverRun, run))
+            if (!AutoRestart || _lastRunWasCoop || ReferenceEquals(_handledGameOverRun, run))
             {
                 return;
             }
@@ -259,7 +285,7 @@ public sealed class AutoPlay
                 && mm.IsVisibleInTree()
                 && !(mm.SubmenuStack?.SubmenusOpen ?? false)
                 && NModalContainer.Instance?.OpenModal == null;
-            if (AutoRestart && mainMenuClean && nowMs >= _menuBackoffUntilMs)
+            if (AutoRestart && !_lastRunWasCoop && mainMenuClean && nowMs >= _menuBackoffUntilMs)
             {
                 if (_menuSeenMs < 0)
                 {
@@ -353,7 +379,7 @@ public sealed class AutoPlay
         }
 
         ScanResult? scan = loop.LastScan;
-        if (scan == null || scan.State is ScanState.NoRun or ScanState.Multiplayer or ScanState.Busy)
+        if (scan == null || scan.State is ScanState.NoRun or ScanState.Multiplayer or ScanState.Busy || scan.IsMultiplayer)
         {
             _pendingSig = 0;
             return;

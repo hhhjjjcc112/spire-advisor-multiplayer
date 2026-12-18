@@ -323,6 +323,11 @@ public sealed class SettingsPanel : IDisposable
             v => { _setAutoplayEnabled(v); Changed?.Invoke(); },
             expand: false);
 
+        AddTogglePill(toggleFlow, zh ? "多人只读建议(实验)" : "Co-op Advice (Exp.)",
+            () => _cfg.MultiplayerAdvisorEnabled,
+            v => { _cfg.MultiplayerAdvisorEnabled = v; NotifyChanged(immediateSave: true); },
+            expand: false);
+
         AddTogglePill(toggleFlow, zh ? $"画面高亮 ({cfg.HighlightKey})" : $"Highlights ({cfg.HighlightKey})",
             () => _cfg.HighlightEnabled,
             v => { _cfg.HighlightEnabled = v; NotifyChanged(immediateSave: true); },
@@ -442,6 +447,11 @@ public sealed class SettingsPanel : IDisposable
             },
             idx => idx == 0 ? (zh ? "跟随上局" : "Follow Last") : $"A{idx - 1}",
             compact: true);
+
+        MakeLabel(body, zh
+            ? "多人模式仅为本机玩家提供只读建议；联机中 F9/F10 自动操作禁用；现有模型未在联机数据上训练，仅供参考。"
+            : "Co-op advice is local-player-only and read-only; F9/F10 automation is disabled in multiplayer; existing models were not trained on co-op data.",
+            11, Hud.Muted);
 
         // ---- Section 3: Custom Speed Presets (TODO #2) ----
         AddSectionHeader(body, zh ? "自定义速度模板（保存全部 12 项时长）" : "Custom Speed Presets (All 12 Timers)");

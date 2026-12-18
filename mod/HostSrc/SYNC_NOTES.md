@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-18 — 本地 fork v1.9.1（多人单席位投影）
+
+- 为多人只读建议新增 `ObsEncoder.SoloPlayer` 投影（默认仅多人且启用 `multiplayer_advisor_enabled` 时设置；单人 `SoloPlayer == null` 路径保持原样）。
+- 涉及文件：`ObsEncoder.cs`、`ObsEncoder.Actions.cs`、`ObsEncoder.Cards.cs`、`ObsEncoder.Combat.cs`、`ObsEncoder.Forecast.cs`、`ObsEncoder.Items.cs`、`ObsEncoder.Map.cs`、`ObsEncoder.Options.cs`、`ObsEncoder.PublicV2.cs`、`ObsEncoder.Calc.cs`、`ObsEncoder.Calc5.cs`、`ObsEncoder.Calc6.cs`、`ObsEncoder.Calc6r6.cs`。
+- 关键语义：投影时 `_nSeats=1`、本地玩家映射为模型 seat 0、队友保留为公开 ally 行；屏蔽地图/事件/宝箱的跨席位投票位；`PublicV2` 奖励栈按 `RealSeatOf` 读取本地玩家自己的奖励状态。
+- 详细说明见 `MULTIPLAYER_PROJECTION.md`。`SOURCES.sha256` 继续作为上游/训练参考基线保留，不重写本地差异哈希。
+
+---
+
 ## 2026-12-08 — `spire-advisor` v1.8.0 (Calc6r6 + Calc6r4 动态兼容，纯策略推理版)
 
 - **升级来源**：只读参考 `L:\sts2-rust114\calc6r6-ref\host\`（STS2 v0.114.0，`ResetFlag.Calc6r6Truth = 1 << 27`，`reset_flags = 268434203`，34 张表 0..33）。

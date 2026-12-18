@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -100,6 +101,12 @@ public static class InputLog
 
     private static void PreEnqueue(GameAction action)
     {
+        RunState? run = RunManager.Instance?.DebugOnlyGetState();
+        if (run != null && run.Players.Count > 1
+            && LocalContext.NetId is ulong myId && action.OwnerId != myId)
+        {
+            return;
+        }
         switch (action)
         {
             case PlayCardAction pc:
@@ -130,9 +137,9 @@ public static class InputLog
             return;
         }
         RunState? run = RunManager.Instance?.DebugOnlyGetState();
-        if (run != null && run.Players.Count == 1)
+        Player? player = LocalSeat.Me(run);
+        if (run != null && player != null)
         {
-            Player player = run.Players[0];
             if (entry is MerchantPotionEntry pe
                 && (pe.Model == null || !player.HasOpenPotionSlots || !Hook.ShouldProcurePotion(run, player.Creature.CombatState, pe.Model, player)))
             {
@@ -153,7 +160,8 @@ public static class InputLog
             return;
         }
         RunState? run = RunManager.Instance?.DebugOnlyGetState();
-        if (run != null && run.Players.Count == 1 && !RoomDecisions.IsTakeEffective(reward, run.Players[0], run))
+        Player? player = LocalSeat.Me(run);
+        if (run != null && player != null && !RoomDecisions.IsTakeEffective(reward, player, run))
         {
             return;
         }
