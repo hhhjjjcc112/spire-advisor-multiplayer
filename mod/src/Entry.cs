@@ -56,7 +56,6 @@ public static class Entry
                 ? Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "SpireAdvisor")
                 : envLogDir;
             DataDir = dataDir;
-            LocalTestMode.ConfigureFromArgs(System.Environment.GetCommandLineArgs());
             Log.Open(dataDir);
 
             string configPath = ResolveConfigPath(ModDir, dataDir);
@@ -69,29 +68,7 @@ public static class Entry
                 Log.Warn($"config load failed ({configPath}), using defaults: {ce.Message}");
                 Config = new Config();
             }
-            if (LocalTestMode.Enabled)
-            {
-                // FastMP test instances talk to their own local sidecar on the slot's fixed port. With the opt-in
-                // shared-server env var, every instance targets the host's single sidecar instead and only the
-                // host manages (starts/stops) it; clients stay attached to HostPort and reconnect on their own.
-                Config.ServerHost = "127.0.0.1";
-                if (LocalTestMode.SharedServer)
-                {
-                    Config.ServerPort = LocalTestMode.SharedServerPort;
-                    Config.AutoManageServer = LocalTestMode.IsHost;
-                }
-                else
-                {
-                    Config.AutoManageServer = true;
-                }
-            }
-            int shownPort = LocalTestMode.Enabled ? LocalTestMode.Port : Config.ServerPort;
-            Log.Info($"SpireAdvisor {Version} init: mod dir {ModDir}, data dir {dataDir}, config {configPath}, server {Config.ServerHost}:{shownPort}, autoManage={Config.AutoManageServer}");
-            if (LocalTestMode.Enabled)
-            {
-                Log.Info($"local test mode (FastMP): slot={LocalTestMode.SlotLabel} port={LocalTestMode.Port} shared={LocalTestMode.SharedServer} managesServer={Config.AutoManageServer} pid={LocalTestMode.Pid} log={Log.Dir}");
-            }
-            FastMpHeadlessLobby.Init();
+            Log.Info($"SpireAdvisor {Version} init: mod dir {ModDir}, data dir {dataDir}, config {configPath}, server {Config.ServerHost}:{Config.ServerPort}, autoManage={Config.AutoManageServer}");
 
             // Start the managed local Python server early in the background so it warms up while the game boots.
             Server = new ManagedServer(Config, ModDir, dataDir);
@@ -99,7 +76,6 @@ public static class Entry
             Server.Start();
 
             Harmony h = new Harmony("yuuluo.spireadvisor");
-            TryInstallPatch("FastMpPortOverride", () => FastMpPortOverride.Init(h));
             TryInstallPatch("SelectionCapture", () => SelectionCapture.Install(h));
             TryInstallPatch("IntentTracker", () => IntentTracker.Install(h));
             TryInstallPatch("PreviewCloneGuard", () => PreviewCloneGuard.Install(h));
@@ -107,7 +83,6 @@ public static class Entry
             TryInstallPatch("DrawKnowledgeTracker", () => DrawKnowledgeTracker.Install(h));
             TryInstallPatch("InputLog", () => InputLog.Install(h));
             TryInstallPatch("BackgroundGuard", () => BackgroundGuard.Install(h));
-            TryInstallPatch("FastMpInstantQuitGuard", () => FastMpInstantMode.Install(h));
             string drawStatus = DrawKnowledgeTracker.IsFullyInstalled
                 ? $"{DrawKnowledgeTracker.PatchCount} draw knowledge"
                 : $"0/{DrawKnowledgeTracker.ExpectedPatchCount} draw knowledge (DISABLED - KnownDrawPositions masked off)";
@@ -177,7 +152,6 @@ public static class Entry
             }
             NGame game = NGame.Instance ?? throw new InvalidOperationException("NGame missing");
             await game.GameStartupComplete;
-            FastMpInstantMode.ApplyAfterStartup();
             string version = ReleaseInfoManager.Instance?.ReleaseInfo?.Version ?? "unknown";
             Labels.Detect(Config.Language);
             FrameSource frames = new FrameSource(Path.Combine(ModDir, "vocab"), version);

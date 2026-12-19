@@ -110,25 +110,11 @@
 
 另有一个默认关闭的实验项 `multiplayer_allow_shared_executor_busy`（“不等待队友动作结算”）。默认情况下，队友卡牌正在执行时 Mod 会等共享执行器空闲后再枚举本地决策；实验项开启后，仅当正在执行的动作能明确归属于其他玩家且本地动作队列为空时，才允许继续生成本地建议和尝试自动点击。它不会改变游戏逐张结算的规则，也不会让多张牌同时生效；可能读取到动画/结算中的临时状态，游戏也可能暂时拒绝输入，因此应与稳定性确认分开使用。
 
-### 8. 本地多实例测试模式（FastMP）
+### 8. 本地多人回归测试
 
-仅当游戏命令行检测到 `-fastmp` 或 `-clientId <id>` 时启用，普通启动完全不受影响（仍保持单推理服务、附着已有外部服务优先）：
+开发者可按[多人测试手册](tests/sts2/README.md)在 Windows 上启动 2–4 个离线实例，默认全部无头，也可用 `--gui-host` 显示主机窗口。脚本通过 Sts2Bridge 操作主菜单、开房、加入和准备，入局后交给 SpireAdvisor。测试使用临时游戏副本、独立离线档和本机回环连接。手册中附有[四人 A10 并发出牌命令](tests/sts2/README.md#四人-a10-并发出牌测试)和[整局测试结果](tests/sts2/README.md#四人-a10-通关记录)。
 
-- **固定端口**：`host` / 仅 `-fastmp` → `47800`；`-clientId 1000` → `47801`；`1001` → `47802`；`1002` → `47803`。每个实例直接启动并连接自己的推理服务，跳过附着探测，端口启动后不再变更。
-- **日志隔离**：`advisor`、`server_auto`、`server_bootstrap`、`decisions` 日志按 `-fastmp-{slot}-{pid}` 后缀分文件，例如 `advisor-fastmp-join1000-12345.log`、`server_auto-fastmp-join1000-12345.log`、`decisions-20261219-fastmp-join1000-12345.jsonl`。
-- **CPU 线程限制**：测试模式为每个推理服务设置 `OMP_NUM_THREADS` / `MKL_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `NUMEXPR_NUM_THREADS=2`，避免多实例同时推理抢满 CPU。
-- **HUD 标识**：HUD 会显示 `[FastMP host :47800]` 或 `[FastMP join1000 :47801]`，便于确认当前实例和端口。
-- **并行压力测试隔离**：设置 `SPIRE_ADVISOR_FASTMP_GAME_PORT` 可覆盖 FastMP 写死的 loopback 游戏端口 `33771`；设置 `SPIRE_ADVISOR_FASTMP_SERVER_PORT` 可指定共享推理端口；`SPIRE_ADVISOR_FASTMP_LOBBY_HOLD_MS` 可让自动开局的主机在确认前等待队友连接。仅用于测试，不影响正常启动。
-- **原生 Instant（试验）**：设置 `SPIRE_ADVISOR_FASTMP_INSTANT=1` 后，FastMP 测试会在游戏启动完成、自动驱动开始前把本次进程的原生 `FastMode` 设为 `Instant`，让无头测试不再等待动画播放；未设置时行为不变。它只修改运行时设置，退出保存偏好前恢复，不会把测试模式留给正常游戏。
-
-示例：
-
-```text
-SlayTheSpire2.exe -fastmp
-SlayTheSpire2.exe -fastmp -clientId 1000
-SlayTheSpire2.exe -fastmp -clientId 1001
-SlayTheSpire2.exe -fastmp -clientId 1002
-```
+发布版已移除 FastMP 测试入口。旧手册里的 `-fastmp`、`-clientId` 仍可能被游戏自身读取，SpireAdvisor 不再根据它们改变推理端口、日志、选角或动画速度。`SPIRE_ADVISOR_FASTMP_*` 开关已停用。普通玩家无需安装桥接工具或测试插件。
 
 ### 9. 通用稳定性改进
 
