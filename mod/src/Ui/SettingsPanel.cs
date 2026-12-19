@@ -44,6 +44,7 @@ public sealed class SettingsPanel : IDisposable
     private readonly Func<bool> _getAutoplayEnabled;
     private readonly Action<bool> _setAutoplayEnabled;
     private readonly ManagedServer? _server;
+    private readonly Func<SettingsRuntimeMode> _getRuntimeMode;
 
     private readonly CanvasLayer _layer;
     private readonly PanelContainer _panel;
@@ -69,6 +70,14 @@ public sealed class SettingsPanel : IDisposable
     private readonly Label _customPresetsEmptyLabel;
 
     private readonly List<Action> _refreshers = new List<Action>();
+    private readonly Dictionary<SettingsPage, VBoxContainer> _pageBodies = new Dictionary<SettingsPage, VBoxContainer>();
+    private readonly Dictionary<SettingsPage, Button> _pageButtons = new Dictionary<SettingsPage, Button>();
+    private readonly List<(Control control, Func<bool> visible)> _visibilityRules = new List<(Control, Func<bool>)>();
+    private SettingsRuntimeMode _runtimeMode = SettingsRuntimeMode.Menu;
+    private SettingsPage _page = SettingsPage.Common;
+    private SettingsPage _menuPreview = SettingsPage.Solo;
+    private StyleBoxFlat _pageTabOn = null!;
+    private StyleBoxFlat _pageTabOffEdge = null!;
     private bool _suppressCallbacks;
     private bool _dragging;
     private Vector2 _dragOffset;
@@ -114,7 +123,8 @@ public sealed class SettingsPanel : IDisposable
         Func<bool> getAutoplayEnabled,
         Action<bool> setAutoplayEnabled,
         ManagedServer? server = null,
-        Vector2? initialPosition = null)
+        Vector2? initialPosition = null,
+        Func<SettingsRuntimeMode>? getRuntimeMode = null)
     {
         _cfg = cfg;
         _configPath = configPath;
@@ -122,6 +132,7 @@ public sealed class SettingsPanel : IDisposable
         _getAutoplayEnabled = getAutoplayEnabled;
         _setAutoplayEnabled = setAutoplayEnabled;
         _server = server;
+        _getRuntimeMode = getRuntimeMode ?? (() => SettingsRuntimeMode.Menu);
         _onEscPressed = () =>
         {
             if (Visible)
@@ -188,23 +199,34 @@ public sealed class SettingsPanel : IDisposable
 
         AddSeparator(root);
 
-        // ---- Built-in Speed Presets Bar (HFlowContainer wraps cleanly on narrow screens) ----
-        HFlowContainer presetRow = new HFlowContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        presetRow.AddThemeConstantOverride("h_separation", (int)(6 * _scale));
-        presetRow.AddThemeConstantOverride("v_separation", (int)(4 * _scale));
-        root.AddChild(presetRow);
-
-        Label presetTitle = MakeLabel(presetRow, zh ? "节奏预设:" : "Presets:", 13, accent, bold: true);
-        presetTitle.CustomMinimumSize = new Vector2(68 * _scale, 0);
-
-        AddPresetButton(presetRow, zh ? "极速" : "Fast",
-            combat: 280, endTurn: 350, cardSel: 450, map: 900, macro: 700, shopOpen: 600, autoProc: 250, gameOver: 2500, menuStart: 1500);
-        AddPresetButton(presetRow, zh ? "标准 (默认)" : "Standard",
-            combat: 650, endTurn: 800, cardSel: 900, map: 1500, macro: 1500, shopOpen: 800, autoProc: 500, gameOver: 4000, menuStart: 2500);
-        AddPresetButton(presetRow, zh ? "舒适观赏" : "Watchable",
-            combat: 1000, endTurn: 1200, cardSel: 1400, map: 2400, macro: 2200, shopOpen: 1100, autoProc: 750, gameOver: 5000, menuStart: 3000);
-        AddPresetButton(presetRow, zh ? "慢速解说" : "Slow",
-            combat: 1500, endTurn: 1800, cardSel: 2000, map: 3500, macro: 3200, shopOpen: 1500, autoProc: 1000, gameOver: 6500, menuStart: 4000);
+        // ---- Mode pages. The row of tabs only decides what is visible; hidden values remain in Config. ----
+        HBoxContainer pageTabs = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        pageTabs.AddThemeConstantOverride("separation", (int)(6 * _scale));
+        root.AddChild(pageTabs);
+        _pageTabOn = MakeStyle(new Color(accent, 0.24f), new Color(accent, 0.90f), 6, 10, 4);
+        _pageTabOffEdge = MakeStyle(new Color(1f, 1f, 1f, 0.05f), new Color(accentDim, 0.45f), 6, 10, 4);
+        foreach (SettingsPage page in new[] { SettingsPage.Common, SettingsPage.Solo, SettingsPage.Coop })
+        {
+            SettingsPage captured = page;
+            Button tab = MakeButton(pageTabs, "", 12, new Color(1f, 1f, 1f, 0.05f), new Color(accentDim, 0.45f), Hud.Cream);
+            tab.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            tab.Pressed += () =>
+            {
+                if (_suppressCallbacks || !SettingsVisibility.IsPageAvailable(_runtimeMode, captured))
+                {
+                    return;
+                }
+                if (_runtimeMode == SettingsRuntimeMode.Menu && captured != SettingsPage.Common)
+                {
+                    _menuPreview = captured;
+                }
+                _page = captured;
+                RefreshPageVisibility();
+                ApplyVisibilityRules();
+            };
+            _pageButtons[page] = tab;
+            pageTabs.AddChild(tab);
+        }
 
         // ---- Scrollable Settings Body (prevents overflow on 720p / scaled HUDs) ----
         _scroll = new ScrollContainer
@@ -217,13 +239,19 @@ public sealed class SettingsPanel : IDisposable
         };
         root.AddChild(_scroll);
 
-        VBoxContainer body = new VBoxContainer
+        VBoxContainer NewPageBody() => new VBoxContainer
         {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        body.AddThemeConstantOverride("separation", (int)(6 * _scale));
-        _scroll.AddChild(body);
+        foreach (SettingsPage page in new[] { SettingsPage.Common, SettingsPage.Solo, SettingsPage.Coop })
+        {
+            VBoxContainer pageBody = NewPageBody();
+            pageBody.AddThemeConstantOverride("separation", (int)(6 * _scale));
+            _pageBodies[page] = pageBody;
+            _scroll.AddChild(pageBody);
+        }
+        VBoxContainer body = _pageBodies[SettingsPage.Common];
 
         // ---- Section 0: Interface & Display (Language, Scale, TopN, TopP, Extra Rows) ----
         AddSectionHeader(body, zh ? "界面与显示" : "Interface & Display");
@@ -313,46 +341,16 @@ public sealed class SettingsPanel : IDisposable
         _modelEmptyLabel = MakeLabel(body, zh ? "模型目录暂无 .pt 文件，请放入权重后点击「刷新列表」" : "No .pt files found; add weights and click Refresh", 12, Hud.Muted);
         _modelEmptyLabel.Visible = false;
 
-        // ---- Section 2: Quick Toggles ----
-        AddSectionHeader(body, zh ? "功能开关" : "Feature Toggles");
+        // ---- Shared quick toggles and local server controls ----
+        AddSectionHeader(body, zh ? "通用开关" : "Shared Toggles");
         HFlowContainer toggleFlow = new HFlowContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         toggleFlow.AddThemeConstantOverride("h_separation", (int)(8 * _scale));
         toggleFlow.AddThemeConstantOverride("v_separation", (int)(6 * _scale));
         body.AddChild(toggleFlow);
 
-        AddTogglePill(toggleFlow, zh ? $"自动爬塔 ({cfg.AutoplayKey})" : $"Auto-Play ({cfg.AutoplayKey})",
-            _getAutoplayEnabled,
-            v => { _setAutoplayEnabled(v); Changed?.Invoke(); },
-            expand: false);
-
-        AddTogglePill(toggleFlow, zh ? "多人只读建议(实验)" : "Co-op Advice (Exp.)",
-            () => _cfg.MultiplayerAdvisorEnabled,
-            v => { _cfg.MultiplayerAdvisorEnabled = v; NotifyChanged(immediateSave: true); },
-            expand: false);
-
-        AddTogglePill(toggleFlow, zh ? "多人自动操作(测试/高风险)" : "Co-op Automation (Test/Risky)",
-            () => _cfg.MultiplayerAutoplayEnabled,
-            v => { _cfg.MultiplayerAutoplayEnabled = v; NotifyChanged(immediateSave: true); },
-            expand: false);
-
         AddTogglePill(toggleFlow, zh ? $"画面高亮 ({cfg.HighlightKey})" : $"Highlights ({cfg.HighlightKey})",
             () => _cfg.HighlightEnabled,
             v => { _cfg.HighlightEnabled = v; NotifyChanged(immediateSave: true); },
-            expand: false);
-
-        AddTogglePill(toggleFlow, zh ? $"单步辅助 ({cfg.AssistKey})" : $"Assist ({cfg.AssistKey})",
-            () => _cfg.AssistClickEnabled,
-            v => { _cfg.AssistClickEnabled = v; NotifyChanged(immediateSave: true); },
-            expand: false);
-
-        AddTogglePill(toggleFlow, zh ? "结算后自动开新局" : "Auto-Restart After Run",
-            () => _cfg.AutoplayAutoRestart,
-            v => { _cfg.AutoplayAutoRestart = v; NotifyChanged(immediateSave: true); },
-            expand: false);
-
-        AddTogglePill(toggleFlow, zh ? "自动运行时后台保活" : "Background Keep-Alive",
-            () => _cfg.BackgroundKeepAlive,
-            v => { _cfg.BackgroundKeepAlive = v; NotifyChanged(immediateSave: true); },
             expand: false);
 
         AddTogglePill(toggleFlow, zh ? "顶栏实时胜率" : "Top-Bar Win Rate",
@@ -387,11 +385,54 @@ public sealed class SettingsPanel : IDisposable
             dlModels.Pressed += _server.OpenDownloadPage;
         }
 
+        // ================= Single-player page =================
+        body = _pageBodies[SettingsPage.Solo];
+        AddSectionHeader(body, zh ? "单人操作" : "Single-Player Controls");
+        HFlowContainer soloToggleFlow = new HFlowContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        soloToggleFlow.AddThemeConstantOverride("h_separation", (int)(8 * _scale));
+        soloToggleFlow.AddThemeConstantOverride("v_separation", (int)(6 * _scale));
+        body.AddChild(soloToggleFlow);
+
+        AddTogglePill(soloToggleFlow, zh ? $"自动爬塔 ({cfg.AutoplayKey})" : $"Auto-Play ({cfg.AutoplayKey})",
+            _getAutoplayEnabled,
+            v => { _setAutoplayEnabled(v); Changed?.Invoke(); RefreshFromConfig(); },
+            expand: false);
+
+        AddTogglePill(soloToggleFlow, zh ? $"单步辅助 ({cfg.AssistKey})" : $"Assist ({cfg.AssistKey})",
+            () => _cfg.AssistClickEnabled,
+            v => { _cfg.AssistClickEnabled = v; NotifyChanged(immediateSave: true); },
+            expand: false);
+
+        // Everything here belongs to single-player automation and disappears until Auto-Play is enabled.
+        VBoxContainer soloAutomationBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        soloAutomationBox.AddThemeConstantOverride("separation", (int)(6 * _scale));
+        body.AddChild(soloAutomationBox);
+        _visibilityRules.Add((soloAutomationBox,
+            () => SettingsVisibility.ShowSoloAutomationDetails(_page, _getAutoplayEnabled())));
+        HFlowContainer soloAutomationToggles = new HFlowContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        soloAutomationToggles.AddThemeConstantOverride("h_separation", (int)(8 * _scale));
+        soloAutomationToggles.AddThemeConstantOverride("v_separation", (int)(6 * _scale));
+        soloAutomationBox.AddChild(soloAutomationToggles);
+
+        AddTogglePill(soloAutomationToggles, zh ? "结算后自动开新局" : "Auto-Restart After Run",
+            () => _cfg.AutoplayAutoRestart,
+            v => { _cfg.AutoplayAutoRestart = v; NotifyChanged(immediateSave: true); },
+            expand: false);
+
+        AddTogglePill(soloAutomationToggles, zh ? "自动运行时后台保活" : "Background Keep-Alive",
+            () => _cfg.BackgroundKeepAlive,
+            v => { _cfg.BackgroundKeepAlive = v; NotifyChanged(immediateSave: true); },
+            expand: false);
+
         // Auto-restart target mode, character & ascension (default: follow last played run)
         HFlowContainer restartFlow = new HFlowContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         restartFlow.AddThemeConstantOverride("h_separation", (int)(8 * _scale));
         restartFlow.AddThemeConstantOverride("v_separation", (int)(6 * _scale));
-        body.AddChild(restartFlow);
+        soloAutomationBox.AddChild(restartFlow);
 
         (string Id, string Zh, string En)[] modeOpts =
         {
@@ -455,10 +496,80 @@ public sealed class SettingsPanel : IDisposable
             idx => idx == 0 ? (zh ? "跟随上局" : "Follow Last") : $"A{idx - 1}",
             compact: true);
 
-        MakeLabel(body, zh
+        // ================= Co-op page =================
+        body = _pageBodies[SettingsPage.Coop];
+        AddSectionHeader(body, zh ? "多人建议（仅本机）" : "Co-op Advice (local only)");
+        HFlowContainer coopToggleFlow = new HFlowContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        coopToggleFlow.AddThemeConstantOverride("h_separation", (int)(8 * _scale));
+        coopToggleFlow.AddThemeConstantOverride("v_separation", (int)(6 * _scale));
+        body.AddChild(coopToggleFlow);
+
+        AddTogglePill(coopToggleFlow, zh ? "多人只读建议(实验)" : "Co-op Advice (Exp.)",
+            () => _cfg.MultiplayerAdvisorEnabled,
+            v => { _cfg.MultiplayerAdvisorEnabled = v; NotifyChanged(immediateSave: true); RefreshFromConfig(); },
+            expand: false);
+
+        Button recomputeToggle = AddTogglePill(coopToggleFlow,
+            zh ? "队友出牌后重算建议" : "Recalculate After Ally Card",
+            () => _cfg.MultiplayerRecomputeAfterTeammateCard,
+            v => { _cfg.MultiplayerRecomputeAfterTeammateCard = v; NotifyChanged(immediateSave: true); },
+            expand: false);
+        recomputeToggle.TooltipText = zh
+            ? "开启：队友出牌使公开状态变化时照常重算。关闭：仅当本机决策信息不变时保留上一次建议并标为已过期；自己的手牌、能量、生命、目标合法性等变化仍会重算。"
+            : "On: recalculate whenever an ally card changes public state. Off: retain and mark the previous advice stale when local decision data is unchanged; local hand, energy, health and legal targets still recalculate.";
+        _visibilityRules.Add((recomputeToggle,
+            () => SettingsVisibility.ShowRecomputeAfterTeammateCard(_page, _cfg.MultiplayerAdvisorEnabled)));
+
+        Label recomputeHint = MakeLabel(body, zh
+            ? "关闭后，队友只改变敌人血量或状态时可能保留旧建议并标为过期；本地动作列表未变，所以 F9/测试自动操作仍可继续使用这份缓存。手牌、能量、生命、目标合法性等变化仍会重新计算；打开开关会立即补算一次。"
+            : "With this off, an ally changing only enemy health/status may leave earlier advice on screen marked stale. The local action list is unchanged, so F9/test automation may still use that cached choice. Local hand, energy, health and legal targets still recalculate; turning it back on refreshes once.",
+            11, Hud.Muted);
+        recomputeHint.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _visibilityRules.Add((recomputeHint,
+            () => SettingsVisibility.ShowRecomputeAfterTeammateCard(_page, _cfg.MultiplayerAdvisorEnabled)));
+
+        Button sharedExecutorToggle = AddTogglePill(coopToggleFlow,
+            zh ? "不等待队友动作结算(实验)" : "Act During Ally Actions (Exp.)",
+            () => _cfg.MultiplayerAllowSharedExecutorBusy,
+            v => { _cfg.MultiplayerAllowSharedExecutorBusy = v; NotifyChanged(immediateSave: true); },
+            expand: false);
+        sharedExecutorToggle.TooltipText = zh
+            ? "默认关闭：任何动作执行期间都等待执行器空闲。开启后，仅当执行中的是其他玩家的动作且本地队列为空时，仍枚举本地决策；可能读取到未结算完的状态，游戏也可能暂时不接受输入。"
+            : "Off by default: wait until the shared executor is idle. When on, local decisions may be enumerated while another player's action is executing and the local queue is empty. State may be mid-resolution and the game may temporarily reject input.";
+        _visibilityRules.Add((sharedExecutorToggle,
+            () => SettingsVisibility.ShowSharedExecutorBypass(_page, _cfg.MultiplayerAdvisorEnabled)));
+
+        Label sharedExecutorHint = MakeLabel(body, zh
+            ? "“不等待队友动作结算”默认关闭。开启只放宽本地建议/点击所需的执行器等待，不会让多张牌同时结算；它可能基于动画中的临时状态，属于实验项。"
+            : "Act During Ally Actions is off by default. It only relaxes the executor wait for local advice/clicks; cards still resolve one at a time and the snapshot may be mid-animation. Experimental.",
+            11, Hud.Mid);
+        sharedExecutorHint.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _visibilityRules.Add((sharedExecutorHint,
+            () => SettingsVisibility.ShowSharedExecutorBypass(_page, _cfg.MultiplayerAdvisorEnabled)));
+
+        AddTogglePill(coopToggleFlow, zh ? "多人自动操作(测试/高风险)" : "Co-op Automation (Test/Risky)",
+            () => _cfg.MultiplayerAutoplayEnabled,
+            v => { _cfg.MultiplayerAutoplayEnabled = v; NotifyChanged(immediateSave: true); RefreshFromConfig(); },
+            expand: false);
+
+        Label coOpWarning = MakeLabel(body, zh
             ? "多人建议仅针对本机玩家；默认禁用 F9/F10；开启「多人自动操作(测试)」会允许联机自动点击，可能导致不同步或误操作；现有模型未在联机数据上训练，仅供参考。"
             : "Co-op advice is local-player-only; F9/F10 are disabled by default; enabling Co-op Automation (Test) allows automated clicks in co-op and may cause desync/misclicks; existing models were not trained on co-op data.",
             11, Hud.Muted);
+        coOpWarning.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+
+        // The high-risk co-op automation group is completely hidden until explicitly enabled. It never shows
+        // single-player-only controls (F9, auto-restart and its target selection).
+        VBoxContainer coopAutomationBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        coopAutomationBox.AddThemeConstantOverride("separation", (int)(6 * _scale));
+        body.AddChild(coopAutomationBox);
+        _visibilityRules.Add((coopAutomationBox,
+            () => SettingsVisibility.ShowCoopAutomationDetails(_page, _cfg.MultiplayerAutoplayEnabled)));
+        body = coopAutomationBox;
 
         // ---- Co-op play pacing (local Auto-Play only; no shared state or peer coordination) ----
         AddSectionHeader(body, zh ? "多人出牌规律（仅本机自动出牌）" : "Co-op Play Pattern (local Auto-Play only)");
@@ -528,6 +639,31 @@ public sealed class SettingsPanel : IDisposable
             zeroLabel: zh ? "关闭" : "Off",
             visibleWhen: isCooldownPattern);
 
+        // Shared automation delays needed by the opt-in co-op test automation. They live inside the hidden
+        // co-op group, so normal multiplayer shows only advice settings.
+        AddSectionHeader(body, zh ? "测试自动操作节奏" : "Test Automation Timing");
+        AddTimerRow(body, zh ? "战斗出牌 / 用药间隔" : "Combat Card / Potion",
+            50, 5000, 15000, 50, () => _cfg.AutoplayDelayCombatCardMs, v => _cfg.AutoplayDelayCombatCardMs = v);
+        AddTimerRow(body, zh ? "战斗结束回合延迟" : "Combat End Turn",
+            50, 5000, 15000, 50, () => _cfg.AutoplayDelayCombatEndTurnMs, v => _cfg.AutoplayDelayCombatEndTurnMs = v);
+        AddTimerRow(body, zh ? "选牌界面每步延迟" : "Card Select Pick",
+            50, 5000, 15000, 50, () => _cfg.AutoplayDelayCardSelectMs, v => _cfg.AutoplayDelayCardSelectMs = v);
+        AddTimerRow(body, zh ? "选地图路线延迟" : "Map Node Travel",
+            50, 10000, 30000, 100, () => _cfg.AutoplayDelayMapMs, v => _cfg.AutoplayDelayMapMs = v);
+        AddTimerRow(body, zh ? "商店 / 事件 / 火堆 / 奖励延迟" : "Shop / Event / Rest / Reward",
+            50, 10000, 30000, 100, () => _cfg.AutoplayDelayMacroMs, v => _cfg.AutoplayDelayMacroMs = v);
+        AddTimerRow(body, zh ? "打开商店货架等待" : "Shop Inventory Open Wait",
+            600, 5000, 15000, 50, () => _cfg.AutoplayDelayShopOpenMs, v => _cfg.AutoplayDelayShopOpenMs = v);
+        AddTimerRow(body, zh ? "自动推进 / 拾金币延迟" : "Auto-Proceed & Gold",
+            50, 5000, 15000, 50, () => _cfg.AutoplayDelayAutoProceedMs, v => _cfg.AutoplayDelayAutoProceedMs = v);
+        AddTimerRow(body, zh ? "防悬浮窗遮挡延迟 (0=关)" : "Hover Tooltip Clear (0=Off)",
+            0, 5000, 10000, 100, () => _cfg.AutoplayHoverClearMs, v => _cfg.AutoplayHoverClearMs = v,
+            zeroLabel: zh ? "关闭" : "Off");
+        AddTimerRow(body, zh ? "防连点冷却时长" : "Anti-Double-Click Guard",
+            500, 10000, 15000, 250, () => _cfg.AutoplayDoubleClickGuardMs, v => _cfg.AutoplayDoubleClickGuardMs = v);
+
+        // ================= Back to single-player automation details =================
+        body = soloAutomationBox;
         // ---- Section 3: Custom Speed Presets (TODO #2) ----
         AddSectionHeader(body, zh ? "自定义速度模板（保存全部 12 项时长）" : "Custom Speed Presets (All 12 Timers)");
 
@@ -615,8 +751,8 @@ public sealed class SettingsPanel : IDisposable
             () => _cfg.AutoplayDelayAutoProceedMs,
             v => _cfg.AutoplayDelayAutoProceedMs = v);
 
-        // ---- Section 5: Flow, Scan & Safety Timers ----
-        AddSectionHeader(body, zh ? "结算、扫描与保护时长" : "Flow, Scan & Protection Timers");
+        // ---- Section 5: Single-player flow and safety timers ----
+        AddSectionHeader(body, zh ? "单人结算与保护时长" : "Single-Player Flow & Protection");
 
         AddTimerRow(body,
             zh ? "结算界面停留时长" : "Game Over Summary Pause",
@@ -631,12 +767,6 @@ public sealed class SettingsPanel : IDisposable
             v => _cfg.AutoplayDelayMenuStartMs = v);
 
         AddTimerRow(body,
-            zh ? "决策画面扫描间隔" : "Decision Scan Interval",
-            30, 1000, 2000, 10,
-            () => _cfg.ScanIntervalMs,
-            v => _cfg.ScanIntervalMs = v);
-
-        AddTimerRow(body,
             zh ? "防悬浮窗遮挡延迟 (0=关)" : "Hover Tooltip Clear (0=Off)",
             0, 5000, 10000, 100,
             () => _cfg.AutoplayHoverClearMs,
@@ -649,6 +779,15 @@ public sealed class SettingsPanel : IDisposable
             () => _cfg.AutoplayDoubleClickGuardMs,
             v => _cfg.AutoplayDoubleClickGuardMs = v);
 
+        // Scan cadence is shared by both modes and therefore lives on the Common page.
+        body = _pageBodies[SettingsPage.Common];
+        AddSectionHeader(body, zh ? "建议与性能" : "Advice & Performance");
+        AddTimerRow(body,
+            zh ? "决策画面扫描间隔" : "Decision Scan Interval",
+            30, 1000, 2000, 10,
+            () => _cfg.ScanIntervalMs,
+            v => _cfg.ScanIntervalMs = v);
+
         // ---- Footer ----
         AddSeparator(root);
         HBoxContainer foot = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -660,7 +799,9 @@ public sealed class SettingsPanel : IDisposable
         _statusLabel.AutowrapMode = TextServer.AutowrapMode.WordSmart;
 
         Button resetBtn = MakeButton(foot, zh ? "恢复默认" : "Reset Defaults", 13, new Color(Hud.Bad, 0.14f), new Color(Hud.Bad, 0.55f), Hud.Cream);
-        resetBtn.TooltipText = zh ? "恢复默认数值与界面选项（不会删除已保存的自定义速度模板）" : "Restore default values & display options (keeps saved custom speed presets)";
+        resetBtn.TooltipText = zh
+            ? "只恢复当前页面的设置；其他模式与隐藏项保持不变，不会删除已保存的自定义速度模板"
+            : "Restore only the current page; the other mode and hidden values are kept, as are saved custom presets";
         resetBtn.Pressed += ResetDefaults;
 
         Button closeBtn = MakeButton(foot, zh ? "关闭" : "Close", 13, new Color(accent, 0.18f), new Color(accent, 0.80f), accent);
@@ -674,6 +815,7 @@ public sealed class SettingsPanel : IDisposable
         }
 
         _panel.GuiInput += OnGuiInput;
+        RefreshPageVisibility();
         RefreshFromConfig();
     }
 
@@ -1067,10 +1209,12 @@ public sealed class SettingsPanel : IDisposable
         _suppressCallbacks = true;
         try
         {
+            RefreshPageVisibility();
             foreach (Action refresh in _refreshers)
             {
                 refresh();
             }
+            ApplyVisibilityRules();
         }
         finally
         {
@@ -1081,6 +1225,12 @@ public sealed class SettingsPanel : IDisposable
     public void Tick(double nowMs)
     {
         _lastTickMs = nowMs;
+        // The run can start, end or switch between solo/co-op while the panel is open. Re-evaluate only
+        // the page shell on change; never rebuild widgets or touch config values just because mode changed.
+        if (RefreshPageVisibility())
+        {
+            ApplyVisibilityRules();
+        }
         if ((_escReleasedBound || _escBlocking) && !Visible && _escReleaseCleanupAtMs > 0
             && (nowMs >= _escReleaseCleanupAtMs || (nowMs >= _escReleaseMinCleanupMs && !Input.IsKeyPressed(Key.Escape))))
         {
@@ -1095,6 +1245,66 @@ public sealed class SettingsPanel : IDisposable
             _savedToastUntilMs = 0;
             _statusLabel.Text = DefaultStatusText();
             _statusLabel.AddThemeColorOverride("font_color", Hud.Muted);
+        }
+    }
+
+    /// <summary>Returns true when page availability/selection changed on this refresh.</summary>
+    private bool RefreshPageVisibility()
+    {
+        SettingsRuntimeMode observed = _getRuntimeMode();
+        SettingsPage oldPage = _page;
+        SettingsRuntimeMode oldMode = _runtimeMode;
+        _runtimeMode = observed;
+        if (observed == SettingsRuntimeMode.SoloRun)
+        {
+            _menuPreview = SettingsPage.Solo;
+        }
+        else if (observed == SettingsRuntimeMode.CoopRun)
+        {
+            _menuPreview = SettingsPage.Coop;
+        }
+        _page = SettingsVisibility.ResolvePage(_runtimeMode, _page);
+
+        bool zh = Labels.Chinese;
+        foreach (SettingsPage page in new[] { SettingsPage.Common, SettingsPage.Solo, SettingsPage.Coop })
+        {
+            bool available = SettingsVisibility.IsPageAvailable(_runtimeMode, page);
+            bool selected = available && page == _page;
+            if (_pageBodies.TryGetValue(page, out VBoxContainer? pageBody))
+            {
+                pageBody.Visible = selected;
+            }
+            if (_pageButtons.TryGetValue(page, out Button? tab))
+            {
+                tab.Visible = available;
+                string name = page switch
+                {
+                    SettingsPage.Solo => zh ? "单人" : "Single-Player",
+                    SettingsPage.Coop => zh ? "多人" : "Co-op",
+                    _ => zh ? "通用" : "Common",
+                };
+                if (_runtimeMode == SettingsRuntimeMode.Menu && page != SettingsPage.Common)
+                {
+                    name += zh ? " · 配置预览" : " · preview";
+                }
+                tab.Text = (selected ? "● " : "") + name;
+                tab.Disabled = !available;
+                tab.AddThemeColorOverride("font_color", selected ? Hud.ThemeAccent : Hud.Cream);
+                tab.AddThemeStyleboxOverride("normal", selected ? _pageTabOn : _pageTabOffEdge);
+            }
+        }
+        return oldPage != _page || oldMode != _runtimeMode;
+    }
+
+    private void ApplyVisibilityRules()
+    {
+        for (int i = 0; i < _visibilityRules.Count; i++)
+        {
+            (Control control, Func<bool> visible) = _visibilityRules[i];
+            if (GodotObject.IsInstanceValid(control))
+            {
+                control.Visible = visible();
+            }
         }
     }
 
@@ -1274,7 +1484,7 @@ public sealed class SettingsPanel : IDisposable
         };
     }
 
-    private void AddTogglePill(Control parent, string label, Func<bool> getter, Action<bool> setter, bool expand = true)
+    private Button AddTogglePill(Control parent, string label, Func<bool> getter, Action<bool> setter, bool expand = true)
     {
         Color accent = Hud.ThemeAccent;
         Color accentDim = Hud.ThemeAccentDim;
@@ -1308,6 +1518,7 @@ public sealed class SettingsPanel : IDisposable
             Sync();
         };
         _refreshers.Add(Sync);
+        return b;
     }
 
     private void AddCycleSelector(
@@ -1497,10 +1708,20 @@ public sealed class SettingsPanel : IDisposable
     {
         float oldScale = _cfg.HudScale;
         string oldLang = Config.NormalizeLanguage(_cfg.Language);
-        _cfg.ResetSettingsToDefaults();
+        SettingsResetScope scope = _page switch
+        {
+            SettingsPage.Solo => SettingsResetScope.Solo,
+            SettingsPage.Coop => SettingsResetScope.Coop,
+            _ => SettingsResetScope.Common,
+        };
+        _cfg.ResetSettings(scope);
         RefreshFromConfig();
         NotifyChanged(immediateSave: true);
-        SelectModelRequested?.Invoke(_cfg.SelectedModel);
+        if (scope == SettingsResetScope.Common)
+        {
+            _server?.ApplyAutoManageSetting(_cfg.AutoManageServer);
+            SelectModelRequested?.Invoke(_cfg.SelectedModel);
+        }
         bool needRebuild = Math.Abs(oldScale - _cfg.HudScale) >= 0.005f
             || !string.Equals(oldLang, Config.NormalizeLanguage(_cfg.Language), StringComparison.OrdinalIgnoreCase);
         if (needRebuild)
@@ -1509,7 +1730,9 @@ public sealed class SettingsPanel : IDisposable
             return;
         }
         ShowToast(
-            Labels.Chinese ? "✓ 已恢复默认设置并保存（自定义模板已保留）" : "✓ Defaults restored & saved (custom presets kept)",
+            Labels.Chinese
+                ? $"✓ 已恢复{(_page == SettingsPage.Solo ? "单人" : _page == SettingsPage.Coop ? "多人" : "通用")}页默认值并保存（其他页面与自定义模板已保留）"
+                : $"✓ {(_page == SettingsPage.Solo ? "Single-player" : _page == SettingsPage.Coop ? "Co-op" : "Common")} page defaults restored & saved (other pages and presets kept)",
             Hud.Good,
             2400);
     }

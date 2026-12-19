@@ -114,6 +114,8 @@ public sealed class Config
     [JsonPropertyName("hud_collapsed")] public bool HudCollapsed { get; set; } = false;
     [JsonPropertyName("show_topbar_winrate")] public bool ShowTopbarWinrate { get; set; } = true;
     [JsonPropertyName("multiplayer_advisor_enabled")] public bool MultiplayerAdvisorEnabled { get; set; } = false;
+    [JsonPropertyName("multiplayer_recompute_after_teammate_card")] public bool MultiplayerRecomputeAfterTeammateCard { get; set; } = true;
+    [JsonPropertyName("multiplayer_allow_shared_executor_busy")] public bool MultiplayerAllowSharedExecutorBusy { get; set; } = false;
     [JsonPropertyName("multiplayer_autoplay_enabled")] public bool MultiplayerAutoplayEnabled { get; set; } = false;
     [JsonPropertyName("multiplayer_play_pattern")] public string MultiplayerPlayPattern { get; set; } = "seize";
     [JsonPropertyName("multiplayer_yield_chance_percent")] public int MultiplayerYieldChancePercent { get; set; } = 35;
@@ -294,6 +296,8 @@ public sealed class Config
         AssistClickEnabled = d.AssistClickEnabled;
         ShowTopbarWinrate = d.ShowTopbarWinrate;
         MultiplayerAdvisorEnabled = d.MultiplayerAdvisorEnabled;
+        MultiplayerRecomputeAfterTeammateCard = d.MultiplayerRecomputeAfterTeammateCard;
+        MultiplayerAllowSharedExecutorBusy = d.MultiplayerAllowSharedExecutorBusy;
         MultiplayerAutoplayEnabled = d.MultiplayerAutoplayEnabled;
         MultiplayerPlayPattern = d.MultiplayerPlayPattern;
         MultiplayerYieldChancePercent = d.MultiplayerYieldChancePercent;
@@ -316,6 +320,70 @@ public sealed class Config
         AutoplayHoverClearMs = d.AutoplayHoverClearMs;
         AutoplayDoubleClickGuardMs = d.AutoplayDoubleClickGuardMs;
         // Note: CustomSpeedPresets is intentionally preserved on Reset Defaults (users manage them individually).
+    }
+
+    /// <summary>
+    /// Reset only the values shown on one settings page. Hidden mode-specific values and custom presets survive.
+    /// The co-op reset also covers the timing controls shown in the opt-in co-op automation group; the solo reset
+    /// covers single-player-only automation flow and timing.
+    /// </summary>
+    public void ResetSettings(SettingsResetScope scope)
+    {
+        Config d = new Config();
+        if (scope == SettingsResetScope.Common)
+        {
+            SelectedModel = d.SelectedModel;
+            Language = d.Language;
+            HudScale = d.HudScale;
+            TopN = d.TopN;
+            TopP = d.TopP;
+            ShowCombatExtraRows = d.ShowCombatExtraRows;
+            HudCollapsed = d.HudCollapsed;
+            ScanIntervalMs = d.ScanIntervalMs;
+            HighlightEnabled = d.HighlightEnabled;
+            HighlightTopK = d.HighlightTopK;
+            ShowTopbarWinrate = d.ShowTopbarWinrate;
+            AutoManageServer = d.AutoManageServer;
+            return;
+        }
+        if (scope == SettingsResetScope.Solo)
+        {
+            AssistClickEnabled = d.AssistClickEnabled;
+            AutoplayAutoRestart = d.AutoplayAutoRestart;
+            AutoplayGameMode = d.AutoplayGameMode;
+            AutoplayCharacter = d.AutoplayCharacter;
+            AutoplayAscension = d.AutoplayAscension;
+            BackgroundKeepAlive = d.BackgroundKeepAlive;
+            AutoplayDelayCombatCardMs = d.AutoplayDelayCombatCardMs;
+            AutoplayDelayCombatEndTurnMs = d.AutoplayDelayCombatEndTurnMs;
+            AutoplayDelayCardSelectMs = d.AutoplayDelayCardSelectMs;
+            AutoplayDelayMapMs = d.AutoplayDelayMapMs;
+            AutoplayDelayMacroMs = d.AutoplayDelayMacroMs;
+            AutoplayDelayShopOpenMs = d.AutoplayDelayShopOpenMs;
+            AutoplayDelayAutoProceedMs = d.AutoplayDelayAutoProceedMs;
+            AutoplayDelayGameOverMs = d.AutoplayDelayGameOverMs;
+            AutoplayDelayMenuStartMs = d.AutoplayDelayMenuStartMs;
+            AutoplayHoverClearMs = d.AutoplayHoverClearMs;
+            AutoplayDoubleClickGuardMs = d.AutoplayDoubleClickGuardMs;
+            return;
+        }
+        MultiplayerAdvisorEnabled = d.MultiplayerAdvisorEnabled;
+        MultiplayerRecomputeAfterTeammateCard = d.MultiplayerRecomputeAfterTeammateCard;
+        MultiplayerAllowSharedExecutorBusy = d.MultiplayerAllowSharedExecutorBusy;
+        MultiplayerAutoplayEnabled = d.MultiplayerAutoplayEnabled;
+        MultiplayerPlayPattern = d.MultiplayerPlayPattern;
+        MultiplayerYieldChancePercent = d.MultiplayerYieldChancePercent;
+        MultiplayerYieldMaxDelayMs = d.MultiplayerYieldMaxDelayMs;
+        MultiplayerOwnCooldownMs = d.MultiplayerOwnCooldownMs;
+        AutoplayDelayCombatCardMs = d.AutoplayDelayCombatCardMs;
+        AutoplayDelayCombatEndTurnMs = d.AutoplayDelayCombatEndTurnMs;
+        AutoplayDelayCardSelectMs = d.AutoplayDelayCardSelectMs;
+        AutoplayDelayMapMs = d.AutoplayDelayMapMs;
+        AutoplayDelayMacroMs = d.AutoplayDelayMacroMs;
+        AutoplayDelayShopOpenMs = d.AutoplayDelayShopOpenMs;
+        AutoplayDelayAutoProceedMs = d.AutoplayDelayAutoProceedMs;
+        AutoplayHoverClearMs = d.AutoplayHoverClearMs;
+        AutoplayDoubleClickGuardMs = d.AutoplayDoubleClickGuardMs;
     }
 
     public static Config Load(string path)

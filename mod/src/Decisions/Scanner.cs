@@ -81,6 +81,8 @@ public sealed class ScanResult
 /// </summary>
 public sealed class Scanner
 {
+    /// <summary>Experimental client-only relaxation of the shared executor wait; false is the default.</summary>
+    public bool AllowSharedExecutorBusy { get; set; }
     private readonly Decision _d = new Decision();
     private readonly MapContext _map = new MapContext();
     private readonly CombatContext _combat = new CombatContext();
@@ -540,7 +542,9 @@ public sealed class Scanner
         CombatManager cm = CombatManager.Instance;
         if (cm.IsInProgress)
         {
-            NotReady why = CombatDecision.Enumerate(cm, rm, run, me, localSeat, _combat, _d.Reset(DecisionKind.Combat, null, actingSeat: localSeat, context: _combat));
+            NotReady why = CombatDecision.Enumerate(cm, rm, run, me, localSeat, _combat,
+                _d.Reset(DecisionKind.Combat, null, actingSeat: localSeat, context: _combat),
+                allowSharedExecutorBusy: AllowSharedExecutorBusy);
             if (why != NotReady.Ready)
             {
                 r.Note = why.ToString();

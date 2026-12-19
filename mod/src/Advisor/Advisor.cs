@@ -72,6 +72,13 @@ public sealed class AdvisorLoop : IDisposable
     private int _step;
     private int _autoSteps;
     private bool _skipNextStepIncrement;
+    private readonly AdviceFreshnessTracker _advice = new AdviceFreshnessTracker();
+    private readonly CombatActionObserver _combatActions = new CombatActionObserver();
+    private long _requestAdviceGeneration;
+    private LocalDecisionSignature? _lastLocalSignature;
+    private int _inputWatermark;
+    private bool _preserveAcrossBusy;
+    private bool _lastRecomputeAfterTeammateCard;
     private long _serial;
     private long _shownSerial = -1;
     private readonly List<LegalAction> _shownActions = new List<LegalAction>();
@@ -106,7 +113,16 @@ public sealed class AdvisorLoop : IDisposable
     /// <summary>The current ASK decision with its reply, for assist / auto-play (null otherwise).</summary>
     public Decision? AskDecision { get; private set; }
 
-    public JsonObject? AskReply => _shownState == ScanState.Ask && _shownSerial == _serial ? _reply : null;
+    /// <summary>
+    /// Advice for the current local actions may drive Assist / Auto-Play. A stale reply is an explicit cached
+    /// recommendation for the same action list/signature; public context changed, so it is labelled stale but
+    /// remains actionable. A pending reply or one invalidated by local changes is never returned.
+    /// </summary>
+    public JsonObject? AskReply => _shownState == ScanState.Ask && _shownSerial == _serial
+        && _advice.Freshness is AdviceFreshness.Fresh or AdviceFreshness.Stale ? _reply : null;
+
+    /// <summary>True while the HUD is showing a retained reply from before a skipped teammate card play.</summary>
+    public bool AdviceIsStale => _advice.IsStale;
 
     public ScanResult? LastScan { get; private set; }
 
@@ -124,9 +140,19 @@ public sealed class AdvisorLoop : IDisposable
 
     public void RequestImmediateScan() => _nextScan = 0;
 
+    private bool HasPendingLocalInput()
+    {
+        if (InputLog.Events.Count < _inputWatermark)
+        {
+            _inputWatermark = InputLog.Events.Count;
+        }
+        return InputLog.Events.Count > _inputWatermark;
+    }
+
     public AdvisorLoop(Config cfg, string configPath, FrameSource frames, Node root, ManagedServer? server = null)
     {
         _cfg = cfg;
+        _lastRecomputeAfterTeammateCard = cfg.MultiplayerRecomputeAfterTeammateCard;
         _configPath = configPath;
         _frames = frames;
         _root = root;
@@ -212,7 +238,8 @@ public sealed class AdvisorLoop : IDisposable
                 }
             },
             _server,
-            initialPosition: settingsPos);
+            initialPosition: settingsPos,
+            getRuntimeMode: CurrentSettingsRuntimeMode);
         _settings.Changed = () =>
         {
             _autoPlay.ApplyConfig(_cfg);
@@ -225,14 +252,18 @@ public sealed class AdvisorLoop : IDisposable
             _topBarWinRate.Enabled = _cfg.ShowTopbarWinrate;
             _topBarWinRate.Sync(IsInActiveRun());
             _lastMarked = -1;
-            if (IsInMultiplayerRun())
+            bool recomputeAfterTeammate = _cfg.MultiplayerRecomputeAfterTeammateCard;
+            if (recomputeAfterTeammate && !_lastRecomputeAfterTeammateCard && _advice.IsStale)
             {
+                // Turning recalculation back on refreshes a skipped state exactly once. Other UI-only
+                // settings never invalidate a fresh (or deliberately stale) answer, and turning it off
+                // never sends a request.
                 _nextScan = 0;
                 _lastHash = 0;
-                _reply = null;
-                _shownSerial = -1;
+                _preserveAcrossBusy = false;
                 _marks.Clear();
             }
+            _lastRecomputeAfterTeammateCard = recomputeAfterTeammate;
             RefreshBackgroundGuard();
             Render();
         };
@@ -359,6 +390,18 @@ public sealed class AdvisorLoop : IDisposable
         return state != null && state.Players.Count > 1;
     }
 
+    /// <summary>Runtime page context for Settings; "Menu" is a preview, not an inference or game-mode switch.</summary>
+    private SettingsRuntimeMode CurrentSettingsRuntimeMode()
+    {
+        RunManager? rm = RunManager.Instance;
+        if (rm == null || !rm.IsInProgress)
+        {
+            return SettingsRuntimeMode.Menu;
+        }
+        RunState? state = rm.DebugOnlyGetState();
+        return SettingsVisibility.RuntimeMode(true, state?.Players.Count ?? 0);
+    }
+
     private bool IsMultiplayerAutomationBlocked() => IsInMultiplayerRun() && !_cfg.MultiplayerAutoplayEnabled;
 
     /// <summary>True only when the experimental multiplayer automation (test) switch is on.</summary>
@@ -420,6 +463,9 @@ public sealed class AdvisorLoop : IDisposable
                 ConnectionStatus(null);
             }
             _topBarWinRate.Sync(IsInActiveRun());
+            // Observe every rendered frame, independently of Auto-Play and of the throttled decision scan.
+            // This only reads replicated public actions and their local completion events.
+            _combatActions.Tick();
             if (now >= _nextScan)
             {
                 _nextScan = now + _cfg.ScanIntervalMs;
@@ -483,6 +529,8 @@ public sealed class AdvisorLoop : IDisposable
         }
         _lastHash = 0;
         _reply = null;
+        _advice.Clear();
+        _lastLocalSignature = null;
         _askedOpen = false;
         _askedHash = 0;
         _askedStep = -1;
@@ -534,6 +582,8 @@ public sealed class AdvisorLoop : IDisposable
         }
         _lastHash = 0;
         _reply = null;
+        _advice.Clear();
+        _lastLocalSignature = null;
         _serverError = "";
         _askedOpen = false;
         _askedHash = 0;
@@ -845,6 +895,8 @@ public sealed class AdvisorLoop : IDisposable
                 }
                 _lastHash = 0;
                 _reply = null;
+                _advice.Clear();
+                _lastLocalSignature = null;
                 _runPwin = null;
                 _topBarWinRate.SetWinRate(null);
                 _askedOpen = false;
@@ -1106,6 +1158,10 @@ public sealed class AdvisorLoop : IDisposable
         _lastHash = 0;
         _shownSerial = -1;
         _reply = null;
+        _advice.Clear();
+        _lastLocalSignature = null;
+        _inputWatermark = 0;
+        _preserveAcrossBusy = false;
         _runPwin = null;
         _topBarWinRate.SetWinRate(null);
         _shownActions.Clear();
@@ -1141,7 +1197,11 @@ public sealed class AdvisorLoop : IDisposable
     private void Step(double nowMs)
     {
         ScanGeneration++;
+        _scanner.AllowSharedExecutorBusy = _cfg.MultiplayerAllowSharedExecutorBusy;
         ScanResult r = _scanner.Scan(_cfg.MultiplayerAdvisorEnabled);
+        // Consume this scan's attribution window even when the frame hash will not be encoded or did not
+        // change, so an old completion can never be attached to a later, unrelated state transition.
+        bool teammateCardWindow = _combatActions.TakeTeammateCardWindow();
         LastScan = r;
         if (r.State is ScanState.NoRun or ScanState.Multiplayer)
         {
@@ -1177,6 +1237,47 @@ public sealed class AdvisorLoop : IDisposable
         if (r.State == ScanState.Busy)
         {
             AskDecision = null;
+            bool busyInputPending = HasPendingLocalInput();
+            if (_preserveAcrossBusy)
+            {
+                if (!busyInputPending && !_cfg.MultiplayerRecomputeAfterTeammateCard
+                    && !_combatActions.LastWindowAmbiguous)
+                {
+                    // The engine is resolving a confirmed teammate card. Keep the last local Ask snapshot
+                    // and its answer generation alive so returning to the same local decision can reuse it.
+                    _lastMarked = -1;
+                    _marks.Clear();
+                    ConnectionStatus(null);
+                    UpdateMismatchWarning();
+                    Render();
+                    return;
+                }
+                _preserveAcrossBusy = false;
+            }
+            else if (AdviceRecomputePolicy.PreserveAcrossBusy(
+                         _cfg.MultiplayerRecomputeAfterTeammateCard,
+                         r.IsMultiplayer,
+                         _shownState == ScanState.Ask,
+                         _advice.HasAnswerGeneration,
+                         busyInputPending,
+                         _lastLocalSignature != null,
+                         teammateCardWindow))
+            {
+                // A teammate's card started resolving while we were showing advice. Do not clear it as a
+                // generic Busy state: mark it stale now and remember the transition until the next Ask.
+                _preserveAcrossBusy = true;
+                _advice.MarkStale();
+                _lastMarked = -1;
+                _marks.Clear();
+                ConnectionStatus(null);
+                UpdateMismatchWarning();
+                Render();
+                Log.Info($"advice stale: teammate card started resolving; retaining prior Ask snapshot note={r.Note}");
+                return;
+            }
+            _preserveAcrossBusy = false;
+            _advice.Clear();
+            _lastLocalSignature = null;
             _marks.Clear();
             _lastMarked = -1;
             if (r.IsMultiplayer)
@@ -1223,6 +1324,11 @@ public sealed class AdvisorLoop : IDisposable
         _encodeMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
         ulong hash = FrameSource.ContentHash(frame);
         AskDecision = r.State == ScanState.Ask ? d : null;
+        LocalDecisionSignature? localSignature = r.State == ScanState.Ask && !isMapPeek
+            ? LocalDecisionSignature.Capture(d)
+            : null;
+        bool preservedTeammateTransition = _preserveAcrossBusy;
+        _preserveAcrossBusy = false;
         if (hash == _lastHash)
         {
             if (_askedOpen && _shownState == ScanState.Ask && !_shownMapPeek && InputLog.Events.Count > 0)
@@ -1231,7 +1337,8 @@ public sealed class AdvisorLoop : IDisposable
             }
             ConnectionStatus(null);
             UpdateMismatchWarning();
-            if (!_settings.Visible && _lastMarked < 0 && ((_shownSerial == _serial && _reply != null) || _shownState == ScanState.Auto))
+            if (!_advice.IsStale && !_settings.Visible && _lastMarked < 0
+                && ((_shownSerial == _serial && _reply != null) || _shownState == ScanState.Auto))
             {
                 Render();
             }
@@ -1239,12 +1346,43 @@ public sealed class AdvisorLoop : IDisposable
         }
         bool uiConfirmHold = r.State == ScanState.Auto && r.UiOnly;
         bool returnToAsked = r.State == ScanState.Ask && !isMapPeek && _askedOpen && hash == _askedHash && InputLog.Events.Count == 0;
+        // InputLog is cumulative across held/peek asks, so only entries newer than those already folded into
+        // the current advice count as pending local input. A cleared log lowers the watermark.
+        bool localInputPending = HasPendingLocalInput();
+        bool attributedToTeammate = (teammateCardWindow || preservedTeammateTransition)
+            && !_combatActions.LastWindowAmbiguous;
+        bool teammateCardOnly = attributedToTeammate && localSignature != null && _lastLocalSignature != null
+            && localSignature.Equals(_lastLocalSignature);
+        if (!returnToAsked && AdviceRecomputePolicy.Suppress(
+                _cfg.MultiplayerRecomputeAfterTeammateCard,
+                r.IsMultiplayer,
+                r.State == ScanState.Ask,
+                isMapPeek,
+                localInputPending,
+                teammateCardOnly ? AdviceChangeCause.TeammateCard : AdviceChangeCause.Unknown,
+                teammateCardOnly,
+                _advice.HasAnswerGeneration))
+        {
+            // Advance only the observation cursor. The asked step, serial, reply and shown action snapshot
+            // stay tied to the last real inference; freshness records that they now predate this state.
+            _lastHash = hash;
+            _lastLocalSignature = localSignature;
+            _advice.MarkStale();
+            _lastMarked = -1;
+            _marks.Clear();
+            ConnectionStatus(null);
+            UpdateMismatchWarning();
+            Render();
+            Log.Info($"advice stale: skipped teammate-card recompute state={hash:X16} mp={r.IsMultiplayer} P={r.PlayerCount}");
+            return;
+        }
         bool holdAsked = uiConfirmHold || isMapPeek || returnToAsked;
         if (returnToAsked && _askedStep > 0 && encodedStep != _askedStep)
         {
             frame = _frames.Encode(d, episode, _askedStep, _autoSteps);
         }
         _lastHash = hash;
+        _lastLocalSignature = localSignature;
         _serverError = "";
         if (!holdAsked)
         {
@@ -1334,6 +1472,8 @@ public sealed class AdvisorLoop : IDisposable
             Directory.CreateDirectory(dir);
             File.WriteAllBytes(Path.Combine(dir, $"{_serial:D5}-{d.Kind}{(r.State == ScanState.Auto ? "-auto" : "")}.bin"), frame);
         }
+        _requestAdviceGeneration = _advice.BeginRequest();
+        _inputWatermark = InputLog.Events.Count;
         _client.Post(req);
         Log.Info($"decision #{_serial} {r.State} {d.Kind} actions={d.Actions.Count} prev={loggedPrev} peek={!advanceAsk} encode={_encodeMs:0.00}ms bytes={frame.Length} mp={r.IsMultiplayer} P={r.PlayerCount} seat={r.LocalSeat}");
         ConnectionStatus(null);
@@ -1513,6 +1653,8 @@ public sealed class AdvisorLoop : IDisposable
                     {
                         _shownSerial = serial;
                         _reply = null;
+                        _advice.FailCurrent();
+                        _lastLocalSignature = null;
                         _serverError = Labels.Chinese
                             ? $"观测协议不匹配 (reset_flags={rf})：请确认 SpireAdvisor Mod 与本地推理服务已同步更新到同一版本"
                             : $"Frame schema mismatch (reset_flags={rf}): ensure SpireAdvisor mod and inference server are updated to the same version";
@@ -1524,6 +1666,8 @@ public sealed class AdvisorLoop : IDisposable
                     }
                     _lastHash = 0;
                     _reply = null;
+                    _advice.Clear();
+                    _lastLocalSignature = null;
                     _askedOpen = false;
                     _askedHash = 0;
                     _askedStep = -1;
@@ -1554,11 +1698,19 @@ public sealed class AdvisorLoop : IDisposable
         {
             _shownSerial = serial;
             _reply = null;
+            _advice.FailCurrent();
+            _lastLocalSignature = null;
             _serverError = (Labels.Chinese ? "推理服务报错: " : "server error: ") + (string?)reply["error"];
             UpdateHeaderModel();
             UpdateMismatchWarning();
             ConnectionStatus(null);
             Render();
+            return;
+        }
+        // Bind by the advice generation, not just the network serial. A request that started before a
+        // skipped teammate-card change may still arrive, but it stays stale; a cleared generation drops it.
+        if (!_advice.AcceptReply(_requestAdviceGeneration))
+        {
             return;
         }
         _rfMismatchStreak = 0;
@@ -1585,6 +1737,9 @@ public sealed class AdvisorLoop : IDisposable
                 bool waitingInfer = _shownState is ScanState.Ask or ScanState.Auto && (_shownSerial != _serial || _reply == null);
                 status = !string.IsNullOrEmpty(_serverError) ? _serverError
                     : _modelSwitching ? (Labels.Chinese ? "⏳ 正在切换并加载模型…" : "⏳ Switching & loading model…")
+                    : _advice.IsStale ? (Labels.Chinese
+                        ? "⚠ 队友出牌后未重算 · 以下是此前状态下的建议"
+                        : "⚠ Not recalculated after ally card play · showing earlier advice")
                     : waitingInfer ? (Labels.Chinese ? "⏳ 正在推理 / 切换模型…" : "⏳ Thinking / switching model…")
                     : _autoPlayMismatchPaused ? (Labels.Chinese ? "⏸ 自动爬塔已暂停：角色与模型不匹配（切换匹配模型后自动恢复）" : "⏸ Auto-Play paused: character/model mismatch (resumes once matched)")
                     : !string.IsNullOrEmpty(_autoPlayWarning) ? _autoPlayWarning
@@ -1787,6 +1942,7 @@ public sealed class AdvisorLoop : IDisposable
         }
         string kind = Labels.Kind(_shownKind);
         JsonObject? reply = _shownSerial == _serial ? _reply : null;
+        bool stale = _advice.IsStale;
         string? uxEv = reply?["ux_guard_event"]?.GetValue<string>();
         string? uxReason = reply?["ux_guard_reason"]?.GetValue<string>();
         string uxNote = uxEv switch
@@ -1810,21 +1966,31 @@ public sealed class AdvisorLoop : IDisposable
         string testPrefix = LocalTestMode.Enabled
             ? $"[FastMP {LocalTestMode.Slot} :{LocalTestMode.Port}] "
             : "";
+        string staleSuffix = stale
+            ? (Labels.Chinese ? " · ⚠ 队友出牌后未重算，以下是此前建议" : " · ⚠ not recalculated after ally card, earlier advice")
+            : "";
         _hud.SetContext(testPrefix + mpPrefix + (_shownState == ScanState.Auto
             ? kind + (Labels.Chinese ? " · 自动推进（训练时不询问模型）" : " · auto-advanced (not asked in training)")
-            : kind + _contextLine) + uxNote);
+            : kind + _contextLine) + uxNote + staleSuffix);
         if (reply == null)
         {
             List<HudRow> pending = new List<HudRow>();
             for (int i = 0; i < Math.Min(_shownLabels.Count, _cfg.TopN); i++)
             {
-                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0, Pending = true });
+                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0, Pending = true, Stale = stale });
             }
             string waitFooter = _modelSwitching
                 ? (Labels.Chinese ? "切换模型中…" : "switching model…")
-                : (Labels.Chinese ? "推理中…" : "thinking…");
+                : stale
+                    ? (Labels.Chinese ? "队友出牌后未重算 · 等待此前推理返回" : "not recalculated after ally card · waiting for earlier reply")
+                    : (Labels.Chinese ? "推理中…" : "thinking…");
             _hud.SetRows(pending, Array.Empty<HudRow>(), "", waitFooter);
-            if (_shownState == ScanState.Auto && !_settings.Visible && _shownAutoIndex >= 0 && _shownAutoIndex < _shownActions.Count)
+            if (stale)
+            {
+                _marks.Clear();
+                _lastMarked = -1;
+            }
+            else if (_shownState == ScanState.Auto && !_settings.Visible && _shownAutoIndex >= 0 && _shownAutoIndex < _shownActions.Count)
             {
                 MarkOnGameUi(Array.Empty<(HudRow, int, int, int)>());
             }
@@ -1834,8 +2000,16 @@ public sealed class AdvisorLoop : IDisposable
         double? pwin = Num(reply["pwin"]);
         if (pwin.HasValue)
         {
-            _runPwin = pwin;
-            _topBarWinRate.SetWinRate(_runPwin);
+            if (stale)
+            {
+                // The top-bar percentage has no stale styling; never present the old run estimate as current.
+                _topBarWinRate.SetWinRate(null);
+            }
+            else
+            {
+                _runPwin = pwin;
+                _topBarWinRate.SetWinRate(_runPwin);
+            }
         }
         _hud.SetMetrics(pwin, Num(reply["value"]), inCombat ? Num(reply["hp_pred"]) : null, Num(reply["floors_pred"]),
             Num(reply["infer_ms"]) + _encodeMs);
@@ -1859,7 +2033,7 @@ public sealed class AdvisorLoop : IDisposable
                 merged[k] = (r0, merged[k].count + 1, merged[k].first, merged[k].firstOrder);
                 continue;
             }
-            merged.Add((new HudRow { Text = text, Prob = prob, DeltaLogit = delta, Banned = banned }, 1, row, i));
+                merged.Add((new HudRow { Text = text, Prob = prob, DeltaLogit = delta, Banned = banned, Stale = stale }, 1, row, i));
         }
         merged.Sort((x, y) =>
             x.row.Banned != y.row.Banned ? x.row.Banned.CompareTo(y.row.Banned) :
@@ -1875,7 +2049,7 @@ public sealed class AdvisorLoop : IDisposable
             {
                 h.Text += Labels.Chinese ? $"（同牌{merged[i].count}张）" : $" ({merged[i].count} copies)";
             }
-            h.Best = i == 0 && _shownState == ScanState.Ask;
+            h.Best = i == 0 && _shownState == ScanState.Ask && !stale;
             int first = merged[i].first;
             bool withinTopP = !useTopP || i == 0 || (!h.Banned && cumProb < _cfg.TopP);
             if (rows.Count < _cfg.TopN && withinTopP)
@@ -1899,8 +2073,20 @@ public sealed class AdvisorLoop : IDisposable
             ? $"熵 {Num(reply["entropy"]):0.00} (归一 {Num(reply["entropy_norm"]):0.00}) · 合法动作 {acts.Count} · 步 {_step} · 编码 {_encodeMs:0.0} ms"
             : $"entropy {Num(reply["entropy"]):0.00} (norm {Num(reply["entropy_norm"]):0.00}) · {acts.Count} legal · step {_step} · encode {_encodeMs:0.0} ms")
             + modelFooter;
+        if (stale)
+        {
+            footer = (Labels.Chinese ? "⚠ 未随队友出牌重算 · " : "⚠ stale after ally card · ") + footer;
+        }
         _hud.SetRows(rows, extra, "", footer);
-        MarkOnGameUi(merged);
+        if (stale)
+        {
+            _marks.Clear();
+            _lastMarked = -1;
+        }
+        else
+        {
+            MarkOnGameUi(merged);
+        }
     }
 
     private long _lastMarked = -1;
@@ -1909,7 +2095,8 @@ public sealed class AdvisorLoop : IDisposable
 
     private void RefreshMarks(double now)
     {
-        if (now < _nextResolve || _lastMarked < 0 || _lastMarked != _serial || _ranked.Count == 0)
+        if (_advice.Freshness != AdviceFreshness.Fresh
+            || now < _nextResolve || _lastMarked < 0 || _lastMarked != _serial || _ranked.Count == 0)
         {
             return;
         }

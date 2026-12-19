@@ -12,5 +12,6 @@
     <Compile Include="../../src/Game/MultiplayerPlayPolicy.cs" Link="MultiplayerPlayPolicy.cs" />
     <Compile Include="../../src/Game/SelectionWaitPolicy.cs" Link="SelectionWaitPolicy.cs" />
     <Compile Include="../../src/Config.cs" Link="Config.cs" />
+    <Compile Include="../../src/SettingsModel.cs" Link="SettingsModel.cs" />
   </ItemGroup>
 </Project>

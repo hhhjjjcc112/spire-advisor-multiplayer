@@ -13,6 +13,8 @@ public struct HudRow
     public bool Banned;
     public bool Best;
     public bool Pending;
+    /// <summary>A retained row from an earlier observation; readable, but never highlighted as current advice.</summary>
+    public bool Stale;
 }
 
 /// <summary>
@@ -739,17 +741,17 @@ public sealed class Hud : IDisposable
         Color accent = ThemeAccent;
         Color accentDim = ThemeAccentDim;
         r.Root.Visible = true;
-        r.Rank.Text = row.Best ? "▶" : rank;
-        r.Rank.AddThemeColorOverride("font_color", row.Best ? accent : accentDim);
+        r.Rank.Text = row.Best ? "▶" : row.Stale ? "·" : rank;
+        r.Rank.AddThemeColorOverride("font_color", row.Best ? accent : row.Stale ? Muted : accentDim);
         r.Text.Text = row.Text;
         r.Text.TooltipText = row.Text;
-        r.Text.AddThemeColorOverride("font_color", (row.Banned || row.Pending) ? Muted : row.Best ? accent : Cream);
-        r.Style.BgColor = row.Best ? new Color(accent, 0.13f) : new Color(0, 0, 0, 0);
+        r.Text.AddThemeColorOverride("font_color", (row.Banned || row.Pending || row.Stale) ? Muted : row.Best ? accent : Cream);
+        r.Style.BgColor = row.Best && !row.Stale ? new Color(accent, 0.13f) : new Color(0, 0, 0, 0);
         float w = row.Pending ? 0f : (float)Math.Clamp(row.Prob, 0, 1) * BarWidth * _scale;
         r.Fill.Size = new Vector2(Math.Max(w, (!row.Pending && row.Prob > 0) ? 2 * _scale : 0), 10 * _scale);
-        r.Fill.Color = row.Best ? (Entry.IsBetaVersion ? BarBestBeta : BarBest) : BarFill;
+        r.Fill.Color = row.Best ? (Entry.IsBetaVersion ? BarBestBeta : BarBest) : row.Stale ? Muted : BarFill;
         r.Pct.Text = row.Pending ? "…" : row.Banned ? "—" : (row.Prob * 100).ToString(row.Prob >= 0.995 ? "0" : row.Prob >= 0.1 ? "0.0" : "0.00") + "%";
-        r.Pct.AddThemeColorOverride("font_color", row.Pending ? Muted : row.Best ? accent : Cream);
+        r.Pct.AddThemeColorOverride("font_color", (row.Pending || row.Stale) ? Muted : row.Best ? accent : Cream);
         r.Delta.Visible = Detailed;
         r.Delta.Text = row.Pending ? "…" : row.Banned ? "ban" : "Δ" + row.DeltaLogit.ToString("0.00");
     }

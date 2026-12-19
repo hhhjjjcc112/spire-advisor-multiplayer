@@ -63,6 +63,34 @@ public static class CombatReadiness
         return NotReady.Ready;
     }
 
+    /// <summary>
+    /// Opt-in helper for the client-side experimental "do not wait for an ally's action" option. Returns true
+    /// only when the executor's current action can be positively attributed to another player in this run.
+    /// Unknown owners, system actions and the local player's own actions all fail closed.
+    /// </summary>
+    public static bool IsOtherPlayerActionRunning(RunManager rm, RunState run, Player local)
+    {
+        GameAction? action = rm.ActionExecutor.CurrentlyRunningAction;
+        if (action == null)
+        {
+            return false;
+        }
+        ulong owner = action is PlayCardAction pc && pc.Player != null ? pc.Player.NetId : action.OwnerId;
+        if (owner == 0UL)
+        {
+            return false;
+        }
+        for (int i = 0; i < run.Players.Count; i++)
+        {
+            Player p = run.Players[i];
+            if (p.NetId == owner)
+            {
+                return !ReferenceEquals(p, local);
+            }
+        }
+        return false;
+    }
+
     /// <summary>Per-seat conditions for playing cards, using potions and ending the turn. Call only when <see cref="Engine"/> is Ready.</summary>
     public static NotReady Seat(CombatManager cm, RunManager rm, Player player, bool isLocalSeat)
     {

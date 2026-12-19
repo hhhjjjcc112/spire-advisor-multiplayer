@@ -34,7 +34,7 @@ public static class CombatDecision
     private static readonly HookCache s_hooks = new HookCache();
 
     /// <summary>SpireHost.Driver.Combat/CombatHandler.cs Enumerate, restricted to the local seat's actions.</summary>
-    public static NotReady Enumerate(CombatManager cm, RunManager rm, RunState run, Player player, int localSeat, CombatContext info, Decision d)
+    public static NotReady Enumerate(CombatManager cm, RunManager rm, RunState run, Player player, int localSeat, CombatContext info, Decision d, bool allowSharedExecutorBusy = false)
     {
         NotReady engine = CombatReadiness.Engine(cm, rm, out CombatState? state);
         if (engine != NotReady.Ready)
@@ -45,7 +45,17 @@ public static class CombatDecision
                 && state != null
                 && run.Players.Count > 1
                 && (CombatReadiness.FindQueue(rm.ActionQueueSet, player.NetId)?.actions.Count ?? 0) == 0;
-            if (!otherSeatQueueOnly)
+            // Experimental opt-in: also enumerate while another player's identified action is executing.
+            // Local queued/executing work, unknown owners, enemy/system phases and every other NotReady
+            // reason keep the original wait. An opt-in snapshot may be mid-animation; Auto-Play's normal
+            // transient-failure guards still apply when clicking it.
+            bool otherPlayerExecutorBusy = allowSharedExecutorBusy
+                && engine == NotReady.ExecutorRunning
+                && state != null
+                && run.Players.Count > 1
+                && (CombatReadiness.FindQueue(rm.ActionQueueSet, player.NetId)?.actions.Count ?? 0) == 0
+                && CombatReadiness.IsOtherPlayerActionRunning(rm, run, player);
+            if (!otherSeatQueueOnly && !otherPlayerExecutorBusy)
             {
                 return engine;
             }

@@ -3,6 +3,8 @@ mod/bin/
 mod/obj/
 mod/tests/PlayPolicyTests/bin/
 mod/tests/PlayPolicyTests/obj/
+mod/tests/FreshnessSettingsTests/bin/
+mod/tests/FreshnessSettingsTests/obj/
 modelib-mod/adapter/bin/
 modelib-mod/adapter/obj/
 modelib-mod/tests/ParityVerifier/bin/
