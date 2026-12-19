@@ -77,7 +77,7 @@ public static class Entry
                 Config.ServerHost = "127.0.0.1";
                 if (LocalTestMode.SharedServer)
                 {
-                    Config.ServerPort = LocalTestMode.HostPort;
+                    Config.ServerPort = LocalTestMode.SharedServerPort;
                     Config.AutoManageServer = LocalTestMode.IsHost;
                 }
                 else
@@ -99,6 +99,7 @@ public static class Entry
             Server.Start();
 
             Harmony h = new Harmony("yuuluo.spireadvisor");
+            TryInstallPatch("FastMpPortOverride", () => FastMpPortOverride.Init(h));
             TryInstallPatch("SelectionCapture", () => SelectionCapture.Install(h));
             TryInstallPatch("IntentTracker", () => IntentTracker.Install(h));
             TryInstallPatch("PreviewCloneGuard", () => PreviewCloneGuard.Install(h));

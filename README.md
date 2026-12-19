@@ -112,6 +112,7 @@
 - **日志隔离**：`advisor`、`server_auto`、`server_bootstrap`、`decisions` 日志按 `-fastmp-{slot}-{pid}` 后缀分文件，例如 `advisor-fastmp-join1000-12345.log`、`server_auto-fastmp-join1000-12345.log`、`decisions-20261219-fastmp-join1000-12345.jsonl`。
 - **CPU 线程限制**：测试模式为每个推理服务设置 `OMP_NUM_THREADS` / `MKL_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `NUMEXPR_NUM_THREADS=2`，避免多实例同时推理抢满 CPU。
 - **HUD 标识**：HUD 会显示 `[FastMP host :47800]` 或 `[FastMP join1000 :47801]`，便于确认当前实例和端口。
+- **并行压力测试隔离**：设置 `SPIRE_ADVISOR_FASTMP_GAME_PORT` 可覆盖 FastMP 写死的 loopback 游戏端口 `33771`；设置 `SPIRE_ADVISOR_FASTMP_SERVER_PORT` 可指定共享推理端口；`SPIRE_ADVISOR_FASTMP_LOBBY_HOLD_MS` 可让自动开局的主机在确认前等待队友连接。仅用于测试，不影响正常启动。
 
 示例：
 

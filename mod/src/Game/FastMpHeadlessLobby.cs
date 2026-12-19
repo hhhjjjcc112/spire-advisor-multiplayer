@@ -61,7 +61,7 @@ public static class FastMpHeadlessLobby
         string hold = (System.Environment.GetEnvironmentVariable("SPIRE_ADVISOR_FASTMP_LOBBY_HOLD_MS") ?? "").Trim();
         if (int.TryParse(hold, out int parsedHold))
         {
-            holdMs = Math.Clamp(parsedHold, 0, 120000);
+            holdMs = Math.Clamp(parsedHold, 0, 600000);
         }
         _holdAutoMs = holdMs;
         _screenSeenMs = 0;

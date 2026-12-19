@@ -16,8 +16,10 @@ public static class LocalTestMode
 
     public static bool Enabled { get; private set; }
     /// <summary>When true (env SPIRE_ADVISOR_FASTMP_SHARED_SERVER=1), all FastMP instances share the host's single
-    /// loopback server on the host slot port instead of owning a per-slot port.</summary>
+    /// loopback server on <see cref="SharedServerPort"/> instead of owning a per-slot port.</summary>
     public static bool SharedServer { get; private set; }
+    /// <summary>Loopback port of the shared FastMP inference backend (env SPIRE_ADVISOR_FASTMP_SERVER_PORT; default 47800).</summary>
+    public static int SharedServerPort { get; private set; } = HostPort;
     public static bool HasClientId { get; private set; }
     public static int ClientId { get; private set; }
     public static string Slot { get; private set; } = "host";
@@ -34,6 +36,7 @@ public static class LocalTestMode
     {
         Enabled = false;
         SharedServer = false;
+        SharedServerPort = HostPort;
         HasClientId = false;
         ClientId = 0;
         Slot = "host";
@@ -89,12 +92,17 @@ public static class LocalTestMode
             || shared.Equals("true", StringComparison.OrdinalIgnoreCase)
             || shared.Equals("yes", StringComparison.OrdinalIgnoreCase)
             || shared.Equals("on", StringComparison.OrdinalIgnoreCase);
+        string serverPortRaw = (Environment.GetEnvironmentVariable("SPIRE_ADVISOR_FASTMP_SERVER_PORT") ?? "").Trim();
+        if (int.TryParse(serverPortRaw, out int sharedServerPort) && sharedServerPort >= 1024 && sharedServerPort <= 65535)
+        {
+            SharedServerPort = sharedServerPort;
+        }
         HasClientId = sawClientId && clientId > 0;
         ClientId = HasClientId ? clientId : 0;
         if (!HasClientId)
         {
             Slot = "host";
-            Port = HostPort;
+            Port = SharedServer ? SharedServerPort : HostPort;
             return;
         }
         Slot = $"join{clientId}";
@@ -115,7 +123,7 @@ public static class LocalTestMode
         if (SharedServer)
         {
             // Shared local-test backend: every instance targets the host's single server on HostPort.
-            Port = HostPort;
+            Port = SharedServerPort;
         }
     }
 
