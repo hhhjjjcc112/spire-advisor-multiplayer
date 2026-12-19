@@ -160,7 +160,7 @@ public sealed class ManagedServer : IDisposable
         _cfg = cfg;
         _modDir = modDir;
         _dataDir = dataDir;
-        _effectivePort = LocalTestMode.Enabled
+        _effectivePort = LocalTestMode.Enabled && !LocalTestMode.SharedServer
             ? LocalTestMode.Port
             : (cfg.ServerPort is >= 1 and <= 65535 ? cfg.ServerPort : 47800);
         ModelsDir = string.IsNullOrWhiteSpace(cfg.ModelsDir)
@@ -745,7 +745,7 @@ public sealed class ManagedServer : IDisposable
                     continue;
                 }
 
-                if (LocalTestMode.Enabled)
+                if (LocalTestMode.Enabled && !LocalTestMode.SharedServer)
                 {
                     // FastMP local test mode: fixed slot port, never probe/attach, never switch ports after launch.
                     int fixedPort = LocalTestMode.Port;

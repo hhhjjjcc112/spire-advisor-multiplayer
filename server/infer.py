@@ -1474,6 +1474,11 @@ class AdvisorEngine:
         self.ux_guard_enabled = bool(ux_guard)
         self.ux_guard = UXGuard(self.model.vocab, schema_mod, catalog=self.model.catalog)
         self.games: dict[str, GameTrackers] = {}
+        # Keep previously loaded character checkpoints in memory. A single shared inference backend can serve
+        # several players with different characters in the same co-op run; reusing cached LoadedModels avoids a
+        # ~1s disk reload (and keeps per-game trackers alive) on every interleaved request.
+        self._model_cache: dict[tuple[Path, str, str], LoadedModel] = {}
+        self._remember_model(self.model)
 
     @property
     def auto_switch_models(self) -> bool:
@@ -1540,7 +1545,41 @@ class AdvisorEngine:
         inst.ux_guard_enabled = bool(ux_guard)
         inst.ux_guard = UXGuard(model.vocab, schema_mod, catalog=model.catalog)
         inst.games = {}
+        inst._model_cache = {}
+        inst._remember_model(model)
         return inst
+
+    @staticmethod
+    def _model_cache_key(ckpt_path: Path, weights: str, rules_mode: str) -> tuple[Path, str, str]:
+        return (Path(ckpt_path).resolve(), str(weights), str(rules_mode))
+
+    def _remember_model(self, model: LoadedModel) -> None:
+        key = self._model_cache_key(model.ckpt_path, model.weights, model.requested_rules_mode)
+        self._model_cache[key] = model
+
+    def _activate_model_cached(self, target_res: Path, *, weights: str, rules_mode: str) -> LoadedModel:
+        """Activate a checkpoint already kept in memory (or load and cache it) without dropping game state.
+
+        All supported character checkpoints share the same tokenizer/vocab schema, so history/cycle trackers and
+        UXGuard remain valid when the serving pointer switches between players' characters.
+        """
+        key = self._model_cache_key(target_res, weights, rules_mode)
+        target = self._model_cache.get(key)
+        if target is None:
+            target = self._load_model_with_auto_fallback(target_res, weights=weights, rules_mode=rules_mode)
+            self._model_cache[key] = target
+        previous = self.model
+        same_schema = (
+            int(previous.vocab.hash) == int(target.vocab.hash)
+            and ((previous.catalog is None) == (target.catalog is None))
+            and (previous.catalog is None or int(previous.catalog.hash) == int(target.catalog.hash))
+        )
+        self.model = target
+        if not same_schema:
+            # Defensive fallback for unusual mixed-vocab checkpoints: reset per-game state like reload_model does.
+            self.ux_guard = UXGuard(self.model.vocab, schema_mod, catalog=self.model.catalog)
+            self.games.clear()
+        return target
 
     def _search_dirs(self) -> list[Path]:
         dirs: list[Path] = []
@@ -2077,6 +2116,7 @@ class AdvisorEngine:
                 self.selected_model = matched_id
             self.ux_guard = UXGuard(self.model.vocab, schema_mod, catalog=self.model.catalog)
             self.games.clear()
+            self._remember_model(new_model)
             return self.hello()
 
     @staticmethod
@@ -2160,7 +2200,7 @@ class AdvisorEngine:
             target_res.name,
         )
         try:
-            self.reload_model(
+            self._activate_model_cached(
                 target_res,
                 weights=m.weights,
                 rules_mode=m.requested_rules_mode,

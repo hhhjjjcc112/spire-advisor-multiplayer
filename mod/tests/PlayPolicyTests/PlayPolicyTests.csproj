@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../src/Game/MultiplayerPlayPolicy.cs" Link="MultiplayerPlayPolicy.cs" />
+    <Compile Include="../../src/Game/SelectionWaitPolicy.cs" Link="SelectionWaitPolicy.cs" />
+    <Compile Include="../../src/Config.cs" Link="Config.cs" />
+  </ItemGroup>
+</Project>

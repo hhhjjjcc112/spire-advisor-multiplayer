@@ -55,6 +55,7 @@ public sealed class SelectionPrompt
     public int ExpectMin;
     public int ExpectMax;
     public Task? Task;
+    public readonly SelectionUiWaitPolicy UiWait = new SelectionUiWaitPolicy();
 
     internal CardSelectEntry AwaitingInner;
     internal CardSelectEntry AwaitingInner2;
@@ -81,8 +82,11 @@ public static class SelectionCapture
 
     public static int PatchCount { get; private set; }
 
-    /// <summary>The newest open prompt (or the newest open prompt belonging to <paramref name="player"/>).</summary>
-    public static SelectionPrompt? Top(Player? player = null)
+    /// <summary>
+    /// The newest open prompt (or the newest open prompt belonging to <paramref name="player"/>).
+    /// Quarantined prompts without a usable UI are skipped unless explicitly requested for revival.
+    /// </summary>
+    public static SelectionPrompt? Top(Player? player = null, bool includeQuarantined = false)
     {
         for (int i = _open.Count - 1; i >= 0; i--)
         {
@@ -95,7 +99,18 @@ public static class SelectionCapture
         {
             for (int i = _open.Count - 1; i >= 0; i--)
             {
-                if (ReferenceEquals(_open[i].Player, player))
+                if (ReferenceEquals(_open[i].Player, player) && (includeQuarantined || !_open[i].UiWait.Quarantined))
+                {
+                    return _open[i];
+                }
+            }
+            return null;
+        }
+        if (!includeQuarantined)
+        {
+            for (int i = _open.Count - 1; i >= 0; i--)
+            {
+                if (!_open[i].UiWait.Quarantined)
                 {
                     return _open[i];
                 }

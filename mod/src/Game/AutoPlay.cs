@@ -56,6 +56,7 @@ public sealed class AutoPlay
     public int DoubleClickGuardMs { get; set; } = 3500;
 
     private ulong _pendingSig;
+    private bool _pendingCoopPlayCard;
     private double _executeAtMs;
     private string _plannedLabel = "";
 
@@ -75,6 +76,9 @@ public sealed class AutoPlay
     private double _lastFtueDismissMs = -10000;
     private double _lastAncientAdvanceMs = -10000;
     private double _lastTickMs;
+    private readonly MultiplayerPlayGate _playGate = new MultiplayerPlayGate();
+    private ulong _seenPlayGateVersion;
+    private string _lastPlayGateStatus = "";
 
     private double _gameOverSeenMs = -1;
     private double _menuSeenMs = -1;
@@ -100,7 +104,13 @@ public sealed class AutoPlay
     /// <summary>Invoked when AutoPlay auto-pauses itself (e.g. circuit breaker after repeated failures).</summary>
     public Action<string>? OnAutoPaused;
 
+    /// <summary>Invoked when the co-op pacing pattern or its waiting badge changes, for HUD refresh.</summary>
+    public Action? OnPlayStatusChanged;
+
     public bool IsRestarting => _restarting;
+    public bool PlayWaitActive => _playGate.IsWaiting;
+    public string PlayPatternLabel => _playGate.PatternLabel(Labels.Chinese);
+    public string PlayWaitLabel => _playGate.WaitLabel(Labels.Chinese);
 
     public AutoPlay(Config cfg)
     {
@@ -133,11 +143,18 @@ public sealed class AutoPlay
         MenuStartMs = Math.Clamp(cfg.AutoplayDelayMenuStartMs, 500, 30000);
         HoverClearMs = Math.Clamp(cfg.AutoplayHoverClearMs, 0, 10000);
         DoubleClickGuardMs = Math.Clamp(cfg.AutoplayDoubleClickGuardMs, 500, 15000);
+        _playGate.ApplyConfig(cfg);
+        _seenPlayGateVersion = _playGate.OpportunityVersion;
+        _pendingSig = 0;
+        _pendingCoopPlayCard = false;
+        _plannedLabel = "";
+        SyncPlayGateStatus();
     }
 
     public void ResetPending()
     {
         _pendingSig = 0;
+        _pendingCoopPlayCard = false;
         _plannedLabel = "";
         _gameOverSeenMs = -1;
         _menuSeenMs = -1;
@@ -156,6 +173,39 @@ public sealed class AutoPlay
         _hardFailureWindowCount = 0;
         _lastHardFailureMs = -10000;
         _failTrackSig = 0;
+        _playGate.Reset();
+        _seenPlayGateVersion = _playGate.OpportunityVersion;
+        SyncPlayGateStatus();
+    }
+
+    private void SyncPlayGateWindow()
+    {
+        ulong version = _playGate.OpportunityVersion;
+        if (version == _seenPlayGateVersion)
+        {
+            return;
+        }
+        _seenPlayGateVersion = version;
+        if (_pendingSig != 0 && _pendingCoopPlayCard && !_awaitingExecOutcome)
+        {
+            // While this client is actively pacing a co-op PlayCard, a new action, pause, preset edit or
+            // reset ends the old opportunity. Never let its pre-pacing executeAtMs leak into the next one.
+            // Seize and all non-PlayCard verbs (EndTurn, potions, macros) never enter this branch.
+            _pendingSig = 0;
+            _pendingCoopPlayCard = false;
+            _plannedLabel = "";
+        }
+    }
+
+    private void SyncPlayGateStatus()
+    {
+        string key = $"{(int)_playGate.Pattern}:{(_playGate.IsWaiting ? (int)_playGate.WaitingReason : 0)}";
+        if (key == _lastPlayGateStatus)
+        {
+            return;
+        }
+        _lastPlayGateStatus = key;
+        OnPlayStatusChanged?.Invoke();
     }
 
     private void ScheduleTransientRetry(double nowMs, string reason)
@@ -164,6 +214,7 @@ public sealed class AutoPlay
         double delay = Math.Min(350.0 * Math.Pow(2, Math.Min(_transientRetryCount - 1, 4)), 4000.0);
         _retryNotBeforeMs = Math.Max(_retryNotBeforeMs, nowMs + delay);
         _pendingSig = 0;
+        _pendingCoopPlayCard = false;
         Log.Info($"autoplay transient retry {_transientRetryCount} in {delay:0}ms: {reason}");
     }
 
@@ -229,9 +280,16 @@ public sealed class AutoPlay
             _lastClearedHoverControl = null;
             return;
         }
+
+        // Local-only co-op pacing: watch public action ownership/idle transitions before deciding anything.
+        _playGate.Observe(nowMs, observedRun, paused);
+        SyncPlayGateWindow();
+        SyncPlayGateStatus();
+
         if (paused)
         {
             _pendingSig = 0;
+            _pendingCoopPlayCard = false;
             _menuSeenMs = -1;
             _simpleCardsViewSeenMs = -1;
             return;
@@ -274,6 +332,9 @@ public sealed class AutoPlay
             _pendingSig = 0;
             _menuSeenMs = -1;
             _openedShopInventory = null;
+            _playGate.Reset();
+            _seenPlayGateVersion = _playGate.OpportunityVersion;
+            SyncPlayGateStatus();
             if (!AutoRestart || _lastRunWasCoop || ReferenceEquals(_handledGameOverRun, run))
             {
                 return;
@@ -482,6 +543,9 @@ public sealed class AutoPlay
         {
             sig = 1;
         }
+        bool pacedCoopCard = !isAuto && run != null && run.Players.Count > 1
+            && d.Kind == DecisionKind.Combat && d.Actions[targetRow].Verb == Verb.PlayCard
+            && _playGate.PacesLocalPlays;
 
         if (sig != _failTrackSig)
         {
@@ -498,6 +562,7 @@ public sealed class AutoPlay
         if (nowMs < _retryNotBeforeMs)
         {
             _pendingSig = 0;
+            _pendingCoopPlayCard = false;
             return;
         }
         if (_circuitOpenUntilMs > 0)
@@ -505,6 +570,7 @@ public sealed class AutoPlay
             if (nowMs < _circuitOpenUntilMs)
             {
                 _pendingSig = 0;
+                _pendingCoopPlayCard = false;
                 return;
             }
             _circuitOpenUntilMs = 0;
@@ -514,15 +580,24 @@ public sealed class AutoPlay
         if (sig == _lastExecSig && nowMs - _lastExecMs < DoubleClickGuardMs)
         {
             _pendingSig = 0;
+            _pendingCoopPlayCard = false;
             return;
         }
 
         if (sig != _pendingSig)
         {
+            if (_playGate.IsWaiting)
+            {
+                // The model's offered card/target changed while we were deferring; the old wait no longer applies.
+                _playGate.CancelPending();
+                _seenPlayGateVersion = _playGate.OpportunityVersion;
+                SyncPlayGateStatus();
+            }
             int delay = d.Kind == DecisionKind.Shop && NeedsShopInventoryOpen(d.Actions[targetRow].Verb)
                 ? Math.Clamp(MacroMs / 3, 250, 550)
                 : ComputeDelayMs(d, targetRow, scan);
             _pendingSig = sig;
+            _pendingCoopPlayCard = pacedCoopCard;
             _executeAtMs = nowMs + delay;
             _plannedLabel = Labels.Of(d, targetRow);
             return;
@@ -555,6 +630,26 @@ public sealed class AutoPlay
             return;
         }
 
+        if (pacedCoopCard)
+        {
+            PlayGateResult gate = _playGate.Evaluate(nowMs, sig, run);
+            if (gate.Decision == PlayGateDecision.Wait)
+            {
+                // Waiting is not a failed click: Assist.Apply is not called and failure/retry accounting is untouched.
+                SyncPlayGateStatus();
+                return;
+            }
+            if (gate.Decision == PlayGateDecision.Abandon)
+            {
+                _pendingSig = 0;
+                _pendingCoopPlayCard = false;
+                _plannedLabel = "";
+                SyncPlayGateStatus();
+                return;
+            }
+            SyncPlayGateStatus();
+        }
+
         _lastExecSig = sig;
         _lastExecMs = nowMs;
         _lastExecScanGen = loop.ScanGeneration;
@@ -562,6 +657,7 @@ public sealed class AutoPlay
         _awaitingExecOutcome = true;
         _lastAttemptCountedFailure = false;
         _pendingSig = 0;
+        _pendingCoopPlayCard = false;
         _lastHumanMouseMoveMs = -10000;
         _lastClearedHoverControl = null;
         Log.Info($"autoplay click: {d.Kind}{(isAuto ? "/auto" : "")} -> {_plannedLabel}");

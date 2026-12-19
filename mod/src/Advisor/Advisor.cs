@@ -174,6 +174,7 @@ public sealed class AdvisorLoop : IDisposable
     {
         _hud = new Hud(_root, _cfg.HudScale, hudPos, hudVisible, hudDetailed, hudCollapsed);
         _hud.SetKeysHint(_cfg.DetailKey, _cfg.ToggleKey, _cfg.SettingsKey);
+        _autoPlay.OnPlayStatusChanged = UpdateHeaderModel;
         _marks = new Highlighter(_root, _cfg.HudScale) { Enabled = _cfg.HighlightEnabled };
         _settings = new SettingsPanel(
             _root,
@@ -392,6 +393,7 @@ public sealed class AdvisorLoop : IDisposable
             }
             double now = _clock.Elapsed.TotalMilliseconds;
             Keys();
+            FastMpHeadlessLobby.Tick(now);
             CheckReconnect();
             PollControlReplies();
             PollReply();
@@ -1732,6 +1734,14 @@ public sealed class AdvisorLoop : IDisposable
             : _autoPlayMismatchPaused
                 ? (Labels.Chinese ? " · 自动暂停(不匹配)" : " · AUTO PAUSED")
                 : (Labels.Chinese ? " · 自动运行" : " · AUTO");
+        if (_autoPlay.Enabled && _shownIsMultiplayer && !_autoPlayMismatchPaused)
+        {
+            autoBadge += " · " + _autoPlay.PlayPatternLabel;
+            if (_autoPlay.PlayWaitActive)
+            {
+                autoBadge += " · " + _autoPlay.PlayWaitLabel;
+            }
+        }
         string proto = _client.Connected ? CurrentProtocolTag() : "";
         string portNote = _server != null && _cfg.AutoManageServer && _server.EffectivePort != _cfg.ServerPort
             ? $" · :{_server.EffectivePort}"
@@ -1747,6 +1757,14 @@ public sealed class AdvisorLoop : IDisposable
             string txt = _autoPlayMismatchPaused
                 ? (Labels.Chinese ? "自动暂停(不匹配)" : "AUTO PAUSED")
                 : (Labels.Chinese ? "自动运行" : "AUTO");
+            if (_shownIsMultiplayer && !_autoPlayMismatchPaused)
+            {
+                txt += " · " + _autoPlay.PlayPatternLabel;
+                if (_autoPlay.PlayWaitActive)
+                {
+                    txt += " · " + _autoPlay.PlayWaitLabel;
+                }
+            }
             _hud.SetModel(testPrefix + txt + portNote, testPrefix + txt + portNote);
         }
         else if (testPrefix.Length > 0)

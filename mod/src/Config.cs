@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SpireAdvisor.Game;
 
 namespace SpireAdvisor;
 
@@ -114,6 +115,10 @@ public sealed class Config
     [JsonPropertyName("show_topbar_winrate")] public bool ShowTopbarWinrate { get; set; } = true;
     [JsonPropertyName("multiplayer_advisor_enabled")] public bool MultiplayerAdvisorEnabled { get; set; } = false;
     [JsonPropertyName("multiplayer_autoplay_enabled")] public bool MultiplayerAutoplayEnabled { get; set; } = false;
+    [JsonPropertyName("multiplayer_play_pattern")] public string MultiplayerPlayPattern { get; set; } = "seize";
+    [JsonPropertyName("multiplayer_yield_chance_percent")] public int MultiplayerYieldChancePercent { get; set; } = 35;
+    [JsonPropertyName("multiplayer_yield_max_delay_ms")] public int MultiplayerYieldMaxDelayMs { get; set; } = 1500;
+    [JsonPropertyName("multiplayer_own_cooldown_ms")] public int MultiplayerOwnCooldownMs { get; set; } = 1200;
 
     private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true };
 
@@ -254,6 +259,10 @@ public sealed class Config
         AutoplayDelayMenuStartMs = Math.Clamp(AutoplayDelayMenuStartMs, 500, 30000);
         AutoplayHoverClearMs = Math.Clamp(AutoplayHoverClearMs, 0, 10000);
         AutoplayDoubleClickGuardMs = Math.Clamp(AutoplayDoubleClickGuardMs, 500, 15000);
+        MultiplayerPlayPattern = MultiplayerPlayPolicy.PatternId(MultiplayerPlayPolicy.NormalizePattern(MultiplayerPlayPattern));
+        MultiplayerYieldChancePercent = Math.Clamp(MultiplayerYieldChancePercent, 0, 100);
+        MultiplayerYieldMaxDelayMs = Math.Clamp(MultiplayerYieldMaxDelayMs, LocalPlayPacer.MinYieldMaxDelayMs, LocalPlayPacer.MaxYieldDelayMs);
+        MultiplayerOwnCooldownMs = Math.Clamp(MultiplayerOwnCooldownMs, 0, LocalPlayPacer.MaxOwnCooldownMs);
         CustomSpeedPresets ??= new List<CustomSpeedPreset>();
         List<CustomSpeedPreset> clean = new List<CustomSpeedPreset>(Math.Min(CustomSpeedPresets.Count, 12));
         for (int i = 0; i < CustomSpeedPresets.Count; i++)
@@ -286,6 +295,10 @@ public sealed class Config
         ShowTopbarWinrate = d.ShowTopbarWinrate;
         MultiplayerAdvisorEnabled = d.MultiplayerAdvisorEnabled;
         MultiplayerAutoplayEnabled = d.MultiplayerAutoplayEnabled;
+        MultiplayerPlayPattern = d.MultiplayerPlayPattern;
+        MultiplayerYieldChancePercent = d.MultiplayerYieldChancePercent;
+        MultiplayerYieldMaxDelayMs = d.MultiplayerYieldMaxDelayMs;
+        MultiplayerOwnCooldownMs = d.MultiplayerOwnCooldownMs;
         AutoplayAutoRestart = d.AutoplayAutoRestart;
         AutoplayGameMode = d.AutoplayGameMode;
         AutoplayCharacter = d.AutoplayCharacter;

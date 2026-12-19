@@ -71,16 +71,27 @@ public static class Entry
             }
             if (LocalTestMode.Enabled)
             {
-                // FastMP test instances always talk to their own local sidecar on the slot's fixed port.
+                // FastMP test instances talk to their own local sidecar on the slot's fixed port. With the opt-in
+                // shared-server env var, every instance targets the host's single sidecar instead and only the
+                // host manages (starts/stops) it; clients stay attached to HostPort and reconnect on their own.
                 Config.ServerHost = "127.0.0.1";
-                Config.AutoManageServer = true;
+                if (LocalTestMode.SharedServer)
+                {
+                    Config.ServerPort = LocalTestMode.HostPort;
+                    Config.AutoManageServer = LocalTestMode.IsHost;
+                }
+                else
+                {
+                    Config.AutoManageServer = true;
+                }
             }
             int shownPort = LocalTestMode.Enabled ? LocalTestMode.Port : Config.ServerPort;
             Log.Info($"SpireAdvisor {Version} init: mod dir {ModDir}, data dir {dataDir}, config {configPath}, server {Config.ServerHost}:{shownPort}, autoManage={Config.AutoManageServer}");
             if (LocalTestMode.Enabled)
             {
-                Log.Info($"local test mode (FastMP): slot={LocalTestMode.SlotLabel} port={LocalTestMode.Port} pid={LocalTestMode.Pid} log={Log.Dir}");
+                Log.Info($"local test mode (FastMP): slot={LocalTestMode.SlotLabel} port={LocalTestMode.Port} shared={LocalTestMode.SharedServer} managesServer={Config.AutoManageServer} pid={LocalTestMode.Pid} log={Log.Dir}");
             }
+            FastMpHeadlessLobby.Init();
 
             // Start the managed local Python server early in the background so it warms up while the game boots.
             Server = new ManagedServer(Config, ModDir, dataDir);

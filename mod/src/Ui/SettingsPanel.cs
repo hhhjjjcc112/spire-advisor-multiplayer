@@ -5,6 +5,8 @@ using MegaCrit.Sts2.Core.ControllerInput;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Net;
+using MultiplayerPlayPattern = SpireAdvisor.Game.MultiplayerPlayPattern;
+using MultiplayerPlayPolicy = SpireAdvisor.Game.MultiplayerPlayPolicy;
 
 namespace SpireAdvisor.Ui;
 
@@ -457,6 +459,74 @@ public sealed class SettingsPanel : IDisposable
             ? "多人建议仅针对本机玩家；默认禁用 F9/F10；开启「多人自动操作(测试)」会允许联机自动点击，可能导致不同步或误操作；现有模型未在联机数据上训练，仅供参考。"
             : "Co-op advice is local-player-only; F9/F10 are disabled by default; enabling Co-op Automation (Test) allows automated clicks in co-op and may cause desync/misclicks; existing models were not trained on co-op data.",
             11, Hud.Muted);
+
+        // ---- Co-op play pacing (local Auto-Play only; no shared state or peer coordination) ----
+        AddSectionHeader(body, zh ? "多人出牌规律（仅本机自动出牌）" : "Co-op Play Pattern (local Auto-Play only)");
+        (string Id, string Zh, string En)[] patternOpts =
+        {
+            ("seize", "随机抢占", "Random seize"),
+            ("yield", "随机退让", "Random yield"),
+            ("cooldown", "连出让牌", "Cooldown yield"),
+        };
+        AddCycleSelector(body, zh ? "出牌规律:" : "Play pattern:", patternOpts.Length,
+            () =>
+            {
+                MultiplayerPlayPattern cur = MultiplayerPlayPolicy.NormalizePattern(_cfg.MultiplayerPlayPattern);
+                for (int i = 0; i < patternOpts.Length; i++)
+                {
+                    if (MultiplayerPlayPolicy.NormalizePattern(patternOpts[i].Id) == cur) return i;
+                }
+                return 0;
+            },
+            idx =>
+            {
+                _cfg.MultiplayerPlayPattern = patternOpts[idx].Id;
+                NotifyChanged(immediateSave: true);
+                RefreshFromConfig();
+            },
+            idx => zh ? patternOpts[idx].Zh : patternOpts[idx].En,
+            compact: false);
+
+        Label patternHint = MakeLabel(body, "", 11, Hud.Muted);
+        patternHint.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _refreshers.Add(() =>
+        {
+            patternHint.Text = MultiplayerPlayPolicy.NormalizePattern(_cfg.MultiplayerPlayPattern) switch
+            {
+                MultiplayerPlayPattern.Yield => zh
+                    ? "随机退让：每张牌独立按概率让一步；看到别人出牌立即取消等待，全员退让时先结束等待者出牌。"
+                    : "Random yield: each card rolls to defer; seeing any action cancels the wait, and the earliest timer proceeds if everyone yields.",
+                MultiplayerPlayPattern.Cooldown => zh
+                    ? "连出让牌：紧邻的上一个动作是自己出的牌时，结算后先给其他可行动队友一段优先时间；无人出牌则窗口结束后继续。只影响本机自动点击。"
+                    : "Cooldown yield: when the immediately preceding action was your own card, let active allies act first after it resolves, then continue. Local auto-clicks only.",
+                _ => zh
+                    ? "随机抢占：保持现有行为，正常延迟到后直接点击；不增加等待或随机数。只影响本机自动点击。"
+                    : "Random seize: existing behavior, click as soon as the normal delay ends; no extra wait or randomness. Local auto-clicks only.",
+            };
+        });
+
+        Func<bool> isYieldPattern = () => MultiplayerPlayPolicy.NormalizePattern(_cfg.MultiplayerPlayPattern) == MultiplayerPlayPattern.Yield;
+        Func<bool> isCooldownPattern = () => MultiplayerPlayPolicy.NormalizePattern(_cfg.MultiplayerPlayPattern) == MultiplayerPlayPattern.Cooldown;
+        AddTimerRow(body,
+            zh ? "随机退让概率" : "Yield chance",
+            0, 100, 100, 5,
+            () => _cfg.MultiplayerYieldChancePercent,
+            v => _cfg.MultiplayerYieldChancePercent = v,
+            formatValue: v => $"{v}%",
+            visibleWhen: isYieldPattern);
+        AddTimerRow(body,
+            zh ? "最长退让等待" : "Max yield defer",
+            300, 3000, 5000, 100,
+            () => _cfg.MultiplayerYieldMaxDelayMs,
+            v => _cfg.MultiplayerYieldMaxDelayMs = v,
+            visibleWhen: isYieldPattern);
+        AddTimerRow(body,
+            zh ? "连出等待时长 (0=关)" : "Cooldown yield wait (0=Off)",
+            0, 3000, 5000, 100,
+            () => _cfg.MultiplayerOwnCooldownMs,
+            v => _cfg.MultiplayerOwnCooldownMs = v,
+            zeroLabel: zh ? "关闭" : "Off",
+            visibleWhen: isCooldownPattern);
 
         // ---- Section 3: Custom Speed Presets (TODO #2) ----
         AddSectionHeader(body, zh ? "自定义速度模板（保存全部 12 项时长）" : "Custom Speed Presets (All 12 Timers)");
@@ -1308,7 +1378,9 @@ public sealed class SettingsPanel : IDisposable
         int stepMs,
         Func<int> getter,
         Action<int> setter,
-        string? zeroLabel = null)
+        string? zeroLabel = null,
+        Func<int, string>? formatValue = null,
+        Func<bool>? visibleWhen = null)
     {
         Color accent = Hud.ThemeAccent;
         Color accentDim = Hud.ThemeAccentDim;
@@ -1363,7 +1435,7 @@ public sealed class SettingsPanel : IDisposable
                 slider.MaxValue = Math.Min(hardMaxMs, v);
             }
             slider.Value = v;
-            valLbl.Text = FormatMs(v, zeroLabel);
+            valLbl.Text = formatValue != null ? formatValue(v) : FormatMs(v, zeroLabel);
             valLbl.AddThemeColorOverride("font_color", v == 0 && zeroLabel != null ? Hud.Muted : accent);
         }
 
@@ -1403,6 +1475,7 @@ public sealed class SettingsPanel : IDisposable
             int v = Math.Clamp(getter(), minMs, hardMaxMs);
             slider.MaxValue = Math.Max(sliderMaxMs, v);
             UpdateVisual(v);
+            row.Visible = visibleWhen?.Invoke() ?? true;
         });
     }
 

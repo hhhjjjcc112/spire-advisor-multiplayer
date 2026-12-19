@@ -15,6 +15,9 @@ public static class LocalTestMode
     public const int TestCpuThreads = 2;
 
     public static bool Enabled { get; private set; }
+    /// <summary>When true (env SPIRE_ADVISOR_FASTMP_SHARED_SERVER=1), all FastMP instances share the host's single
+    /// loopback server on the host slot port instead of owning a per-slot port.</summary>
+    public static bool SharedServer { get; private set; }
     public static bool HasClientId { get; private set; }
     public static int ClientId { get; private set; }
     public static string Slot { get; private set; } = "host";
@@ -25,10 +28,12 @@ public static class LocalTestMode
     public static string LogSuffix => Enabled ? $"-fastmp-{Slot}-{Pid}" : "";
 
     public static string SlotLabel => HasClientId && ClientId > 0 ? $"{Slot} (clientId={ClientId})" : "host";
+    public static bool IsHost => !HasClientId;
 
     public static void ConfigureFromArgs(string[]? args = null)
     {
         Enabled = false;
+        SharedServer = false;
         HasClientId = false;
         ClientId = 0;
         Slot = "host";
@@ -79,6 +84,11 @@ public static class LocalTestMode
         {
             return;
         }
+        string shared = (Environment.GetEnvironmentVariable("SPIRE_ADVISOR_FASTMP_SHARED_SERVER") ?? "").Trim();
+        SharedServer = shared.Equals("1", StringComparison.OrdinalIgnoreCase)
+            || shared.Equals("true", StringComparison.OrdinalIgnoreCase)
+            || shared.Equals("yes", StringComparison.OrdinalIgnoreCase)
+            || shared.Equals("on", StringComparison.OrdinalIgnoreCase);
         HasClientId = sawClientId && clientId > 0;
         ClientId = HasClientId ? clientId : 0;
         if (!HasClientId)
@@ -101,6 +111,11 @@ public static class LocalTestMode
         if (clientId < 1000 || clientId > 1198)
         {
             Slot = "host";
+        }
+        if (SharedServer)
+        {
+            // Shared local-test backend: every instance targets the host's single server on HostPort.
+            Port = HostPort;
         }
     }
 

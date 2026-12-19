@@ -400,6 +400,7 @@ public sealed class Scanner
 
         // P1: a selection prompt the game is waiting for (CARD_SELECT), or a nested selection screen.
         SelectionPrompt? prompt = SelectionCapture.Top(run.Players.Count > 1 ? me : null);
+        IReadOnlyCollection<CardModel>? selected = null;
         if (prompt != null)
         {
             if (!ReferenceEquals(prompt.Player, me))
@@ -407,12 +408,41 @@ public sealed class Scanner
                 r.Note = "prompt of another player";
                 return false;
             }
-            IReadOnlyCollection<CardModel>? selected = OpenSelection(prompt, top);
+            selected = OpenSelection(prompt, top);
             if (selected == null)
             {
-                r.Note = "selection screen opening";
-                return false;
+                ulong nowTicks = Time.GetTicksMsec();
+                if (prompt.UiWait.NoteUiMissing(nowTicks) == SelectionUiWaitDecision.StillOpening)
+                {
+                    r.Note = "selection screen opening";
+                    return false;
+                }
+                // Combat-ending cards/hooks can create a CardSelect task that is abandoned without ever
+                // completing or opening a screen. Do not let that stale task shadow rewards/map forever.
+                Log.Warn($"selection prompt {prompt} (source={prompt.SourceModel?.GetType().Name ?? "unknown"}) had no usable UI for {prompt.UiWait.MissingForMs(nowTicks)}ms; quarantining stale prompt (top={top?.GetType().Name ?? "null"}, task={prompt.Task?.Status})");
+                prompt = null;
+                selected = null;
             }
+        }
+        if (prompt == null)
+        {
+            // If a slow-opening real UI appears after quarantine, resume normal selection handling.
+            SelectionPrompt? quarantined = SelectionCapture.Top(run.Players.Count > 1 ? me : null, includeQuarantined: true);
+            if (quarantined != null && quarantined.UiWait.Quarantined && ReferenceEquals(quarantined.Player, me))
+            {
+                IReadOnlyCollection<CardModel>? revived = OpenSelection(quarantined, top);
+                if (revived != null)
+                {
+                    quarantined.UiWait.NoteUiPresent();
+                    Log.Info($"selection prompt {quarantined} UI appeared after quarantine; resumed normal handling");
+                    prompt = quarantined;
+                    selected = revived;
+                }
+            }
+        }
+        if (prompt != null && selected != null)
+        {
+            prompt.UiWait.NoteUiPresent();
             if (prompt.Kind == CardSelectKind.ChooseACard && top is NChooseACardSelectionScreen choose)
             {
                 ulong nowTicks = Time.GetTicksMsec();
