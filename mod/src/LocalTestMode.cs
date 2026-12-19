@@ -20,6 +20,9 @@ public static class LocalTestMode
     public static bool SharedServer { get; private set; }
     /// <summary>Loopback port of the shared FastMP inference backend (env SPIRE_ADVISOR_FASTMP_SERVER_PORT; default 47800).</summary>
     public static int SharedServerPort { get; private set; } = HostPort;
+    /// <summary>Opt-in use of the game's native Instant presentation mode in this FastMP process
+    /// (env SPIRE_ADVISOR_FASTMP_INSTANT=1). It is applied and restored at runtime, never saved by the mod.</summary>
+    public static bool InstantAnimations { get; private set; }
     public static bool HasClientId { get; private set; }
     public static int ClientId { get; private set; }
     public static string Slot { get; private set; } = "host";
@@ -37,6 +40,7 @@ public static class LocalTestMode
         Enabled = false;
         SharedServer = false;
         SharedServerPort = HostPort;
+        InstantAnimations = false;
         HasClientId = false;
         ClientId = 0;
         Slot = "host";
@@ -87,6 +91,11 @@ public static class LocalTestMode
         {
             return;
         }
+        string instant = (Environment.GetEnvironmentVariable("SPIRE_ADVISOR_FASTMP_INSTANT") ?? "").Trim();
+        InstantAnimations = instant.Equals("1", StringComparison.OrdinalIgnoreCase)
+            || instant.Equals("true", StringComparison.OrdinalIgnoreCase)
+            || instant.Equals("yes", StringComparison.OrdinalIgnoreCase)
+            || instant.Equals("on", StringComparison.OrdinalIgnoreCase);
         string shared = (Environment.GetEnvironmentVariable("SPIRE_ADVISOR_FASTMP_SHARED_SERVER") ?? "").Trim();
         SharedServer = shared.Equals("1", StringComparison.OrdinalIgnoreCase)
             || shared.Equals("true", StringComparison.OrdinalIgnoreCase)

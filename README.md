@@ -113,6 +113,7 @@
 - **CPU 线程限制**：测试模式为每个推理服务设置 `OMP_NUM_THREADS` / `MKL_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `NUMEXPR_NUM_THREADS=2`，避免多实例同时推理抢满 CPU。
 - **HUD 标识**：HUD 会显示 `[FastMP host :47800]` 或 `[FastMP join1000 :47801]`，便于确认当前实例和端口。
 - **并行压力测试隔离**：设置 `SPIRE_ADVISOR_FASTMP_GAME_PORT` 可覆盖 FastMP 写死的 loopback 游戏端口 `33771`；设置 `SPIRE_ADVISOR_FASTMP_SERVER_PORT` 可指定共享推理端口；`SPIRE_ADVISOR_FASTMP_LOBBY_HOLD_MS` 可让自动开局的主机在确认前等待队友连接。仅用于测试，不影响正常启动。
+- **原生 Instant（试验）**：设置 `SPIRE_ADVISOR_FASTMP_INSTANT=1` 后，FastMP 测试会在游戏启动完成、自动驱动开始前把本次进程的原生 `FastMode` 设为 `Instant`，让无头测试不再等待动画播放；未设置时行为不变。它只修改运行时设置，退出保存偏好前恢复，不会把测试模式留给正常游戏。
 
 示例：
 

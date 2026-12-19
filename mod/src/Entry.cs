@@ -107,6 +107,7 @@ public static class Entry
             TryInstallPatch("DrawKnowledgeTracker", () => DrawKnowledgeTracker.Install(h));
             TryInstallPatch("InputLog", () => InputLog.Install(h));
             TryInstallPatch("BackgroundGuard", () => BackgroundGuard.Install(h));
+            TryInstallPatch("FastMpInstantQuitGuard", () => FastMpInstantMode.Install(h));
             string drawStatus = DrawKnowledgeTracker.IsFullyInstalled
                 ? $"{DrawKnowledgeTracker.PatchCount} draw knowledge"
                 : $"0/{DrawKnowledgeTracker.ExpectedPatchCount} draw knowledge (DISABLED - KnownDrawPositions masked off)";
@@ -176,6 +177,7 @@ public static class Entry
             }
             NGame game = NGame.Instance ?? throw new InvalidOperationException("NGame missing");
             await game.GameStartupComplete;
+            FastMpInstantMode.ApplyAfterStartup();
             string version = ReleaseInfoManager.Instance?.ReleaseInfo?.Version ?? "unknown";
             Labels.Detect(Config.Language);
             FrameSource frames = new FrameSource(Path.Combine(ModDir, "vocab"), version);
