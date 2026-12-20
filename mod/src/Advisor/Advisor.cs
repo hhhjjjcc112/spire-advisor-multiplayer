@@ -1319,7 +1319,7 @@ public sealed class AdvisorLoop : IDisposable
             && (r.MapPeek || (_askedOpen && _askedKind != DecisionKind.Map && InputLog.Events.Count == 0));
         long t0 = Stopwatch.GetTimestamp();
         int encodedStep = (_skipNextStepIncrement && r.State == ScanState.Ask && !isMapPeek && _step > 0) ? _step : _step + 1;
-        byte[] frame = _frames.Encode(d, episode, encodedStep, _autoSteps, r.IsMultiplayer ? r.TargetPlayer : null);
+        byte[] frame = _frames.Encode(r, episode, encodedStep, _autoSteps);
         _encodeMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
         ulong hash = FrameSource.ContentHash(frame);
         AskDecision = r.State == ScanState.Ask ? d : null;
@@ -1378,7 +1378,7 @@ public sealed class AdvisorLoop : IDisposable
         bool holdAsked = uiConfirmHold || isMapPeek || returnToAsked;
         if (returnToAsked && _askedStep > 0 && encodedStep != _askedStep)
         {
-            frame = _frames.Encode(d, episode, _askedStep, _autoSteps);
+            frame = _frames.Encode(r, episode, _askedStep, _autoSteps);
         }
         _lastHash = hash;
         _lastLocalSignature = localSignature;

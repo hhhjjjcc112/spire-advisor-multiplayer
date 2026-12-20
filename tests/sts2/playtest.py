@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from bridge import Bridge, data_dir, discovery
-from sandbox import EXE, ROOT, check_udp, child, game_copy, profile, stage
+from sandbox import EXE, ROOT, check_udp, child, game_copy, profile, stage, stage_lobby
 
 
 def read(path):
@@ -76,14 +76,27 @@ def ready(api, character, host, until):
         until("ready acknowledged", lambda: api.buttons("UnreadyButton"))
 
 
+def check_lobby(log, mods):
+    for name in mods:
+        if not re.search(rf"Finished mod initialization for .* \({re.escape(name)}\)\.", log):
+            raise RuntimeError(f"Game did not initialize {name}")
+    if "sts2unlimited" in mods and "Sts2Unlimited loaded successfully!" not in log:
+        raise RuntimeError("Sts2Unlimited did not apply all lobby patches")
+    if "STS2-MultiplayerLimitBreak" in mods and not re.search(
+            r"STS2-MultiplayerLimitBreak \S+ loaded with wire protocol", log):
+        raise RuntimeError("Multiplayer Limit Break did not start its wire protocol")
+
+
 def check_team(states, expected_ids=None):
     if not all(s.get("inRun") and s.get("run", {}).get("seed") for s in states):
         return False
     roster = [p["netId"] for p in states[0]["players"]]
-    if len(set(roster)) != len(states) or len({s["run"]["seed"] for s in states}) != 1:
+    if len(roster) != len(states) or len(set(roster)) != len(states) or len({s["run"]["seed"] for s in states}) != 1:
         raise RuntimeError("Unexpected player count or mismatched seeds")
     seen = []
-    for state in states:
+    for i, state in enumerate(states):
+        if state.get("netType") != ("Client" if i else "Host"):
+            raise RuntimeError(f"Unexpected network role on instance {i}")
         if [p["netId"] for p in state["players"]] != roster:
             raise RuntimeError("Different rosters")
         local = [p["netId"] for p in state["players"] if p.get("me")]
@@ -111,6 +124,20 @@ def combat_played(log, players, seat):
         return False
     click = log.find("autoplay click: Combat ->", decision.end())
     return click != -1 and bool(re.search(rf"decision #\d+ .*{signature}", log[click:]))
+
+
+def check_logs(slot, players, seat):
+    log = read(slot / "advisor.log")
+    if not combat_played(log, players, seat):
+        raise RuntimeError(f"{slot.name}: incomplete combat check")
+    signatures = set(re.findall(r"decision #\d+ .*?mp=(\w+) P=(\d+) seat=(-?\d+)", log))
+    if signatures != {("True", str(players), str(seat))}:
+        raise RuntimeError(f"{slot.name}: unexpected seat or team size: {signatures}")
+    # RitsuLib prints the StateDivergenceMessage type while installing its patches on startup.
+    sync_failure = re.compile(rb"state divergence (?:detected|message received)|\bStateDivergence\b|checksum mismatch", re.I)
+    with (slot / "game.log").open("rb") as game:
+        if any(sync_failure.search(line) for line in game):
+            raise RuntimeError(f"{slot.name}: game reported a sync error")
 
 
 def completed_run(history, seed, players):
@@ -160,6 +187,8 @@ def advisor_config(args):
 
 
 def smoke(args, lab, mods, out, stack):
+    lobby_mods = stage_lobby(lab, args.lobby_mod, args.ritsulib)
+    mods = mods + lobby_mods
     processes = []
     deadline = time.monotonic() + args.timeout
 
@@ -196,13 +225,16 @@ def smoke(args, lab, mods, out, stack):
         print(f"{slot.name}: PID {proc.pid}, {display}, offline profile {number}, inference port {port}", flush=True)
         copies.append((number, proc.pid, slot))
 
-    session = [dict(slot=slot.name, profile=number, pid=pid) for number, pid, slot in copies]
+    session = [dict(slot=slot.name, profile=number, pid=pid, lobby_mods=lobby_mods)
+               for number, pid, slot in copies]
     (out / "instances.json").write_text(json.dumps(session, indent=2), encoding="utf-8")
     apis = []
     for number, pid, slot in copies:
         until(f"bridge PID {pid}", lambda: discovery(pid).is_file() and "advisor started" in read(slot / "advisor.log"))
-        if f"[TestEnetPort] loopback port={args.game_port}" not in read(slot / "game.log"):
+        game_log = read(slot / "game.log")
+        if f"[TestEnetPort] loopback port={args.game_port}" not in game_log:
             raise RuntimeError(f"PID {pid} did not install the game port override")
+        check_lobby(game_log, lobby_mods)
         api = Bridge(pid, number)
         menu(api, not apis, until, args.speed)
         udp = check_udp(pid, args.game_port if not apis else None)
@@ -244,8 +276,8 @@ def smoke(args, lab, mods, out, stack):
         end = time.monotonic() + args.observe
         wait("observation", lambda: played() and time.monotonic() >= end, processes, end + 5)
     states = wait("final state", snapshot, processes, time.monotonic() + 15)
-    if states[0]["run"]["seed"] != seed:
-        raise RuntimeError("Run changed during the test")
+    if states[0]["run"]["seed"] != seed or [p["netId"] for p in states[0]["players"]] != roster:
+        raise RuntimeError("Run or roster changed during the test")
     (out / "states.json").write_text(json.dumps(states, indent=2), encoding="utf-8")
     if args.finish:
         histories = [data_dir() / "default" / str(number) / "modded/profile1/saves/history"
@@ -260,6 +292,8 @@ def smoke(args, lab, mods, out, stack):
 
         clients = wait("client histories", client_histories, processes, time.monotonic() + 60)
         check_histories([run, *clients], roster, states[0]["run"]["ascension"])
+    for path, net_id in zip(logs, expected):
+        check_logs(path.parent, args.players, roster.index(net_id))
 
 
 def main():
@@ -268,7 +302,9 @@ def main():
     local = Path(os.environ["LOCALAPPDATA"]) / "SpireAdvisor"
     parser.add_argument("--package", type=Path, default=local / "test-tools/sts2-mcp.0.1.0.nupkg")
     parser.add_argument("--models", type=Path, default=local / "models")
-    parser.add_argument("--players", type=int, choices=[2, 3, 4], default=4)
+    parser.add_argument("--players", type=int, choices=range(2, 9), default=4)
+    parser.add_argument("--lobby-mod", type=Path, help="Sts2Unlimited v2.0.2 zip or Multiplayer Limit Break directory")
+    parser.add_argument("--ritsulib", type=Path, help="RitsuLib directory for Multiplayer Limit Break")
     parser.add_argument("--gui-host", action="store_true", help="windowed host with headless clients")
     parser.add_argument("--expect-ascension", type=int, choices=range(11), help="verify the profile's multiplayer ascension")
     parser.add_argument("--play-pattern", choices=["seize", "yield", "cooldown"], default="seize")
@@ -287,6 +323,14 @@ def main():
     if not 1024 <= args.game_port <= 65535 or args.timeout <= 0 or min(args.observe, args.finish) < 0:
         parser.error("Invalid port, timeout or observation time")
     args.models = args.models.resolve()
+    if args.players > 4 and not args.lobby_mod:
+        args.lobby_mod = local / "test-tools/v2.0.2-Sts2Unlimited.zip"
+    if args.lobby_mod and not args.lobby_mod.exists():
+        parser.error(f"Missing {args.lobby_mod}. See tests/sts2/README.md or specify --lobby-mod.")
+    if args.ritsulib and not (args.lobby_mod and args.lobby_mod.is_dir() and args.ritsulib.is_dir()):
+        parser.error("--ritsulib and --lobby-mod must both point to directories for Multiplayer Limit Break")
+    if args.lobby_mod and args.lobby_mod.is_dir() and not args.ritsulib:
+        parser.error("Multiplayer Limit Break requires --ritsulib")
     if not args.package.is_file():
         parser.error(f"Missing {args.package}. See tests/sts2/README.md or specify --package.")
     if not any(args.models.glob("*.pt")):

@@ -63,17 +63,7 @@ public static class LocalSeat
         {
             return -1;
         }
-        try
-        {
-            int seat = run.GetPlayerSlotIndex(me);
-            if (seat >= 0 && seat < run.Players.Count)
-            {
-                return seat;
-            }
-        }
-        catch
-        {
-        }
+        // Match the actual roster. Expanded lobbies may assign separate display slots.
         for (int i = 0; i < run.Players.Count; i++)
         {
             if (ReferenceEquals(run.Players[i], me) || run.Players[i].NetId == me.NetId)
@@ -81,7 +71,7 @@ public static class LocalSeat
                 return i;
             }
         }
-        return run.Players.Count == 1 && ReferenceEquals(run.Players[0], me) ? 0 : -1;
+        return -1;
     }
 
     public static bool IsCoop(RunState? run) => run != null && run.Players.Count > 1;

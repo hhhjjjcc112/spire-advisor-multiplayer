@@ -138,11 +138,17 @@ public sealed partial class ObsEncoder
     /// </summary>
     private CombatSeatInfo? KnownPlayability(int seat, Player player, int handCount)
     {
-        if (Options.ExactGameCalls || _d?.Context is not CombatContext cc || seat >= cc.Seats.Count)
+        if (Options.ExactGameCalls || _d?.Context is not CombatContext cc)
         {
             return null;
         }
-        CombatSeatInfo info = cc.Seats[seat];
+        // The scanner stores playability by real roster index, even when the model sees seat 0.
+        int realSeat = SoloPlayer != null ? RealSeatOf(player) : seat;
+        if (realSeat < 0 || realSeat >= cc.Seats.Count)
+        {
+            return null;
+        }
+        CombatSeatInfo info = cc.Seats[realSeat];
         return ReferenceEquals(info.Player, player) && info.HandPlayable.Count == handCount ? info : null;
     }
 

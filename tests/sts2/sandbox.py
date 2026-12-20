@@ -15,8 +15,35 @@ from bridge import data_dir, discovery
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_SHA256 = "9099f5ba7965e5a3071936dba0bedecbd21a14e95f3f935eafa870f80476874c"
+UNLIMITED_SHA256 = "77a5b360c494e6190524da5a32ccf72c36317531afbfaba85c43540270bdfffa"
 GAME_DATA = "data_sts2_windows_x86_64"
 EXE = "SlayTheSpire2.exe"
+
+
+def stage_lobby(lab, package, ritsulib=None):
+    """Install one expansion in the test copies only. Keep its network protocol separate from Advisor."""
+    if package is None:
+        return []
+    mods = lab / "mods"
+    if package.is_file():
+        if hashlib.sha256(package.read_bytes()).hexdigest() != UNLIMITED_SHA256:
+            raise ValueError("Expected the original Sts2Unlimited.zip from v2.0.2")
+        with zipfile.ZipFile(package) as archive:
+            for name in ("Sts2Unlimited.json", "sts2unlimited.dll", "Sts2Unlimited.pck", "icon.svg"):
+                archive.extract(name, mods / "sts2unlimited")
+        return ["sts2unlimited"]
+
+    if not ritsulib:
+        raise ValueError("Multiplayer Limit Break requires --ritsulib <RitsuLib directory>")
+    ids = []
+    for folder, name in ((ritsulib, "STS2-RitsuLib"), (package, "STS2-MultiplayerLimitBreak")):
+        manifest = json.loads((folder / "mod_manifest.json").read_text(encoding="utf-8-sig"))
+        if manifest["id"] != name or not (folder / f"{name}.dll").is_file():
+            raise ValueError(f"Expected {name} in {folder}")
+        shutil.copytree(folder, mods / name)
+        ids.append(name)
+        print(f"Staged {name} {manifest['version']}", flush=True)
+    return ids
 
 
 def stage(work, game, package):

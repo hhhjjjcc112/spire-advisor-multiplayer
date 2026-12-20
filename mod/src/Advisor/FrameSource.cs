@@ -4,6 +4,7 @@ using System.IO;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
+using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
 using SpireHost.Obs.Encoding;
@@ -199,8 +200,14 @@ public sealed class FrameSource
     }
 
     /// <summary>Encodes an OBS frame; the bytes are copied (the encoder reuses its buffer).</summary>
-    public byte[] Encode(Decision d, int episodeId, int stepId, int autoSteps, Player? soloPlayer = null)
+    public byte[] Encode(ScanResult scan, int episodeId, int stepId, int autoSteps)
     {
+        // Even a re-encode after a map peek must project the same local player. The model's
+        // seat tables cannot represent a full expanded lobby.
+        Decision d = scan.Decision;
+        Player? soloPlayer = scan.IsMultiplayer
+            ? scan.TargetPlayer ?? throw new InvalidOperationException("Missing local player for multiplayer observation")
+            : null;
         if (!DrawKnowledgeTracker.IsFullyInstalled)
         {
             Encoder.Options.KnownDrawPositions = false;

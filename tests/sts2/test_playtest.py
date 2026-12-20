@@ -1,22 +1,25 @@
 """Offline checks for the multiplayer runner. No game, network or real profiles."""
 
+import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+import zipfile
 
-from playtest import advisor_config, check_histories, check_team, combat_played, completed_run
+from playtest import advisor_config, check_histories, check_lobby, check_logs, check_team, combat_played, completed_run
 import sandbox
 
 
-def team():
+def team(size=2):
+    ids = ["1", *(str(1010 + i) for i in range(1, size))]
     return [
-        {"inRun": True, "netType": role, "run": {"seed": "CCEB87URYY9X"},
+        {"inRun": True, "netType": "Client" if seat else "Host", "run": {"seed": "CCEB87URYY9X"},
          "players": [{"index": i, "netId": net_id, "me": True if i == seat else None}
-                     for i, net_id in enumerate(("1", "1011"))]}
-        for seat, role in enumerate(("Host", "Client"))
+                     for i, net_id in enumerate(ids)]}
+        for seat in range(size)
     ]
 
 
@@ -48,6 +51,40 @@ class TeamTests(unittest.TestCase):
 
     def test_same_run_distinct_local_seats(self):
         self.assertTrue(check_team(team()))
+
+    def test_eight_seats_require_matching_rosters_and_one_host(self):
+        states = team(8)
+        self.assertTrue(check_team(states, ["1", "1011", "1012", "1013", "1014", "1015", "1016", "1017"]))
+        states[-1]["netType"] = "Host"
+        with self.assertRaisesRegex(RuntimeError, "network role"):
+            check_team(states)
+        states = team(8)
+        states[-1]["players"][4]["netId"] = "1"
+        with self.assertRaisesRegex(RuntimeError, "rosters"):
+            check_team(states)
+        states = team(8)
+        for state in states:
+            state["players"].append(dict(netId="1"))
+        with self.assertRaisesRegex(RuntimeError, "player count"):
+            check_team(states)
+
+    def test_eighth_seat_rejects_wrapped_index_and_divergence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            slot = Path(tmp)
+            game = slot / "game.log"
+            game.write_text("[WARN] [Patcher] targets NetMessageBus.SerializeMessage<StateDivergenceMessage>")
+            log = ("decision #1 Ask Combat actions=4 mp=True P=8 seat=7\n"
+                   "autoplay click: Combat -> Play Strike\n"
+                   "decision #2 Ask Combat actions=2 mp=True P=8 seat=7\n")
+            (slot / "advisor.log").write_text(log)
+            check_logs(slot, 8, 7)
+            game.write_text("State divergence detected!")
+            with self.assertRaisesRegex(RuntimeError, "sync error"):
+                check_logs(slot, 8, 7)
+            game.write_text("normal play")
+            (slot / "advisor.log").write_text(log + "decision #3 Auto Map mp=True P=8 seat=3\n")
+            with self.assertRaisesRegex(RuntimeError, "unexpected seat"):
+                check_logs(slot, 8, 7)
 
     def test_preloading_without_local_player_retries(self):
         states = team()
@@ -98,6 +135,49 @@ class TeamTests(unittest.TestCase):
 
 
 class SandboxTests(unittest.TestCase):
+    def test_unlimited_uses_verified_files_only_and_checks_startup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lab = root / "game"
+            self.assertEqual(sandbox.stage_lobby(lab, None), [])
+            package = root / "Sts2Unlimited.zip"
+            files = ["Sts2Unlimited.json", "sts2unlimited.dll", "Sts2Unlimited.pck", "icon.svg"]
+            with zipfile.ZipFile(package, "w") as archive:
+                for name in [*files, "extra.dll"]:
+                    archive.writestr(name, "test")
+            with self.assertRaisesRegex(ValueError, "original"):
+                sandbox.stage_lobby(lab, package)
+            self.assertFalse(lab.exists())
+            with patch.object(sandbox, "UNLIMITED_SHA256", hashlib.sha256(package.read_bytes()).hexdigest()):
+                mods = sandbox.stage_lobby(lab, package)
+            self.assertEqual(mods, ["sts2unlimited"])
+            self.assertCountEqual([x.name for x in (lab / "mods/sts2unlimited").iterdir()], files)
+            log = "Finished mod initialization for 'Unlimited' (sts2unlimited)."
+            with self.assertRaisesRegex(RuntimeError, "patches"):
+                check_lobby(log, mods)
+            check_lobby("Sts2Unlimited loaded successfully!\n" + log, mods)
+
+    def test_limit_break_stages_framework_first_and_requires_protocol(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ids = ["STS2-RitsuLib", "STS2-MultiplayerLimitBreak"]
+            for name in ids:
+                folder = root / name
+                folder.mkdir()
+                (folder / "mod_manifest.json").write_text(json.dumps(dict(id=name, version="test")))
+                (folder / f"{name}.dll").write_bytes(b"test")
+            framework, expansion = [root / name for name in ids]
+            lab = root / "game"
+            with self.assertRaisesRegex(ValueError, "requires"):
+                sandbox.stage_lobby(lab, expansion)
+            with self.assertRaisesRegex(ValueError, "Expected STS2-RitsuLib"):
+                sandbox.stage_lobby(lab, framework, expansion)
+            self.assertEqual(sandbox.stage_lobby(lab, expansion, framework), ids)
+            log = "\n".join(f"Finished mod initialization for 'Mod' ({name})." for name in ids)
+            with self.assertRaisesRegex(RuntimeError, "wire protocol"):
+                check_lobby(log, ids)
+            check_lobby(log + "\nSTS2-MultiplayerLimitBreak 0.3.2 loaded with wire protocol 3.", ids)
+
     def test_windowed_host_uses_its_own_settings(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(sandbox, "data_dir", return_value=Path(tmp)):
             out = Path(tmp) / "host"

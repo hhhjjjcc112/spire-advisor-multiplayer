@@ -35,6 +35,12 @@
 - 支持主机与非主机玩家；
 - 在席位尚未绑定或观战状态下等待识别，不发送决策请求。
 
+#### 5–8 人扩容联机
+
+同一房间的玩家请选用同一款、同一版本的扩容 Mod，按它的说明安装前置并设置房间人数。已在游戏 `v0.115.0` 分别用 [Unlimited: No Player Limit v2.0.2](https://github.com/ajivoin/Sts2Unlimited/releases/tag/v2.0.2) 和 [Multiplayer Limit Break 0.3.2](https://github.com/BAKAOLC/STS2-MultiplayerLimitBreak/commit/e27b116a9509b5ca0b846eacf79291e42da78641)（配 [RitsuLib 0.6.23](https://github.com/BAKAOLC/STS2-RitsuLib/releases/tag/v0.6.23)）实测 8 人联机。两款扩容 Mod 请勿叠装。
+
+SpireAdvisor 不修改大厅上限、联机协议或难度。进入扩容房后，在 `F11` 开启多人建议即可。席位按实际队伍名单和网络 ID 匹配，第 5–8 位也能读取本人的手牌可用性和战后奖励。切回之前的决策时仍只向模型发送本地单席位观测。多人自动操作保持默认关闭。
+
 ### 2. 本地决策隔离
 
 多人模式中只处理本地玩家的内容：
@@ -112,7 +118,7 @@
 
 ### 8. 本地多人回归测试
 
-开发者可按[多人测试手册](tests/sts2/README.md)在 Windows 上启动 2–4 个离线实例，默认全部无头，也可用 `--gui-host` 显示主机窗口。脚本通过 Sts2Bridge 操作主菜单、开房、加入和准备，入局后交给 SpireAdvisor。测试使用临时游戏副本、独立离线档和本机回环连接。手册中附有[四人 A10 并发出牌命令](tests/sts2/README.md#四人-a10-并发出牌测试)和[整局测试结果](tests/sts2/README.md#四人-a10-通关记录)。
+开发者可按[多人测试手册](tests/sts2/README.md)在 Windows 上启动 2–8 个离线实例，默认 4 人全无头。5–8 人需准备扩容 Mod，见[八人联机测试](tests/sts2/README.md#八人联机测试)。`--gui-host` 仅显示主机窗口。脚本通过 Sts2Bridge 操作主菜单、开房、加入和准备，入局后交给 SpireAdvisor。测试使用临时游戏副本、独立离线档和本机回环连接。
 
 发布版已移除 FastMP 测试入口。旧手册里的 `-fastmp`、`-clientId` 仍可能被游戏自身读取，SpireAdvisor 不再根据它们改变推理端口、日志、选角或动画速度。`SPIRE_ADVISOR_FASTMP_*` 开关已停用。普通玩家无需安装桥接工具或测试插件。
 
@@ -274,7 +280,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_mod.ps1 -Install
 ## 已知限制
 
 - 现有 `.pt` 权重未在多人模式数据上训练，多人建议的准确性未经训练流程验证。
-- 目前以原生 2–4 人合作为主要支持目标；>4 人房间（搭配 Remove Multiplayer Player Limit 等扩展 Mod）属于 best-effort，未做质量保证。
+- 已实测上述两款扩容 Mod 的 8 人本地回环联机。未验证其他扩容实现、超过 8 人的房间或公网延迟下的表现。
 - 多人模式默认不提供 F9 辅助点击和 F10 自动操作；仅当显式开启 `multiplayer_autoplay_enabled` 时用于自动化测试，不提供单人复盘接管。
 - 队友的部分主机私有状态（例如完整的每人投票账本、就绪位等）客户端无法精确读取，会按未知/中性值处理。
 - 某些多人专属卡牌、遗物或 Mod 角色没有对应的 SpireNet 训练数据，模型可能只能看到 `[UNK]` 或给出有限质量的建议。
@@ -302,9 +308,10 @@ dotnet run --project mod\tests\PlayPolicyTests\PlayPolicyTests.csproj -c Release
 已通过的本地验证：
 
 - `dotnet build`：0 warnings / 0 errors
-- `server/tests/test_server.py`：42 项通过
+- `server/tests/test_server.py`：43 项通过
 - `server/tests/test_v190_fixes.py`：9 项通过
 - 游戏启动冒烟测试：Mod 正常初始化、本地推理服务进入 READY、编码器启动无异常
+- [8 人联机测试](tests/sts2/README.md#八人-a10-通关记录)覆盖 1 个窗口主机和 7 个无头客户端。Multiplayer Limit Break 完成 A10 随机角色整局并通关，Unlimited 完成 A0 首战及奖励流程。
 
 完整 2P/3P/4P 联机行为仍需在真实联机对局中按测试矩阵验证。
 

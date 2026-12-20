@@ -55,9 +55,48 @@ if ($files.Count -ne 1) { throw '请指定唯一的 progress.save' }
 | `CHARACTER`、`INSTANT` | `--character IRONCLAD` 为默认值，另支持已解锁的角色 ID 或 `RANDOM`。按节点属性判断锁定和选中状态。`--speed instant` 为默认值，也可设 `fast` 或 `normal`。仅影响离线档。 |
 | 共享或分席推理、端口和线程限制 | 默认共享，`--per-seat` 启动独立服务。脚本从每个服务的 READY 日志读取系统分配的 TCP 端口，为各副本写独立的常规 Mod 配置。子进程的 OMP、MKL、OpenBLAS 和 NumExpr 线程数设为 2。 |
 | 游戏端口及并行 | `--game-port` 默认 `33771`。并行时在不同终端指定不同 UDP 端口。每组都使用新的档号和推理端口，多组吞吐量受 CPU 和内存限制。 |
-| 槽位日志和 HUD 测试标记 | 终端显示 PID、档号、端口和种子。通过原有通用 `SPIRE_ADVISOR_LOG_DIR` 将日志分到 `host` 和 `join1` 至 `join3`。HUD 不再显示测试标记。 |
+| 槽位日志和 HUD 测试标记 | 终端显示 PID、档号、端口和种子。通过 `SPIRE_ADVISOR_LOG_DIR` 将日志按席位分开，八人局使用 `host` 和 `join1` 至 `join7`。HUD 不显示测试标记。 |
 
-`--players` 取 2、3 或 4。`--observe` 和 `--finish` 二选一。前者保留进程供观察，并检查退出和报错，不能单凭观察时间证明没有卡死。后者等主机写入新 `*.run`，再给客户端最多 60 秒写历史。各端须为同一种子、相同人数、`was_abandoned=false`，并核对角色、座位、进阶、胜负、构建版本、模式、章节和逐层路线。正常战败也算完成，通关另查 `win=true`。比较速度时应控制种子、角色和推理拓扑，分开记录进程耗时与 `run_time`。
+`--players` 取 2–8，超过 4 人需要下面的扩容 Mod。`--observe` 和 `--finish` 二选一。前者保留进程供观察，并检查退出和报错，不能单凭观察时间证明没有卡死。后者等主机写入新 `*.run`，再给客户端最多 60 秒写历史。各端须为同一种子、相同人数、`was_abandoned=false`，并核对角色、座位、进阶、胜负、构建版本、模式、章节和逐层路线。正常战败也算完成，通关另查 `win=true`。比较速度时应控制种子、角色和推理拓扑，分开记录进程耗时与 `run_time`。
+
+### 八人联机测试
+
+先完成上面的首次准备。以下两种方案只选一种。均使用 1 个窗口主机、7 个无头客户端和共享的本地推理服务，每端按自己的真实座位检查战斗。2–4 人未指定 `--lobby-mod` 时保持原版大厅。测试副本会加载扩容 Mod，SpireAdvisor 的发布包不包含它们。
+
+**方案一 · [Unlimited v2.0.2](https://github.com/ajivoin/Sts2Unlimited/releases/tag/v2.0.2)**
+
+5–8 人默认读取下面的 ZIP，也可用 `--lobby-mod <ZIP 路径>` 指定同一版本的文件。脚本校验 SHA-256 后提取清单、DLL、资源包和图标，采用上游默认的 8 人上限。新档使用铁甲战士。
+
+```powershell
+$py = "$HOME\.spireadvisor\venv\Scripts\python.exe"
+$tools = Join-Path $env:LOCALAPPDATA 'SpireAdvisor\test-tools'
+$zip = Join-Path $tools 'v2.0.2-Sts2Unlimited.zip'
+if (-not (Test-Path -LiteralPath $zip)) {
+    Invoke-WebRequest 'https://github.com/ajivoin/Sts2Unlimited/releases/download/v2.0.2/Sts2Unlimited.zip' -OutFile $zip
+}
+& $py tests\sts2\playtest.py --players 8 --gui-host --timeout 420 --observe 65
+```
+
+**方案二 · [Multiplayer Limit Break 0.3.2](https://github.com/BAKAOLC/STS2-MultiplayerLimitBreak/commit/e27b116a9509b5ca0b846eacf79291e42da78641) 和 [RitsuLib 0.6.23](https://github.com/BAKAOLC/STS2-RitsuLib/releases/tag/v0.6.23)**
+
+把 `--lobby-mod` 和 `--ritsulib` 分别指向可信的独立 Mod 目录。每个目录的根部都要有 `mod_manifest.json` 和同 ID 的 DLL，RitsuLib 需保留配套资源和子目录。脚本会复制整个目录，不能传游戏根目录。实测使用上述提交构建的 DLL、原版清单和工坊 RitsuLib。下面的工坊路径按实际安装目录调整。
+
+```powershell
+$py = "$HOME\.spireadvisor\venv\Scripts\python.exe"
+$workshop = 'C:\Program Files (x86)\Steam\steamapps\workshop\content\2868840'
+$mlb = Join-Path $workshop '3747606832'
+$ritsu = Join-Path $workshop '3747602295'
+# 若使用本机的独立构建，改为其实际输出目录。例如本次测试使用
+# $mlb = Join-Path $env:LOCALAPPDATA 'SpireAdvisor\test-tools\mlb-e27b116-v01150\STS2-MultiplayerLimitBreak'
+$files = @(Get-Item "$env:APPDATA\SlayTheSpire2\steam\*\modded\profile1\saves\progress.save")
+if ($files.Count -ne 1) { throw '请指定唯一的 progress.save' }
+& $py tests\sts2\playtest.py --players 8 --gui-host --lobby-mod $mlb --ritsulib $ritsu `
+    --character RANDOM --progress $files[0].FullName --expect-ascension 10 --speed instant `
+    --play-pattern seize --no-recompute-after-teammate-card --allow-shared-executor-busy `
+    --game-port 33813 --timeout 420 --finish 10800
+```
+
+上例要求已解锁随机角色和 A10，原进度偏好为多人进阶 10。若只做短测，把 `--finish 10800` 换成 `--observe 180`。也可移除两个 Mod 目录参数，用方案一的 ZIP 测同一组操作开关。
 
 ### 四人 A10 并发出牌测试
 
@@ -81,7 +120,7 @@ if ($files.Count -ne 1) { throw '请指定唯一的 progress.save' }
 | `--no-recompute-after-teammate-card` | `multiplayer_recompute_after_teammate_card=false` | 本地决策条件仍有效时，队友出牌不会单独触发重算。仍然接收队友动作，目标或可选动作变化时可以重算。 |
 | `--allow-shared-executor-busy` | `multiplayer_allow_shared_executor_busy=true` | 队友动作正在结算且本地队列为空时，允许提前决策。游戏仍逐个执行动作，目标可能在排队期间失效。 |
 
-当终端打印 `Seed` 后，可在另一个终端运行 `python tests\sts2\watch.py "<本次 Logs 目录>"` 观察。脚本只读取四端状态，约每 10 秒向 `progress.jsonl` 写入一条记录。若全组连续 120 秒未观察到楼层、房间、回合、血量或校验序号变化，就提示排查。采样失败也可能触发提示。逐端采样有先后，转场时的短时差异和单端等待需要结合后续记录判断。
+当终端打印 `Seed` 后，可在另一个终端运行 `python tests\sts2\watch.py "<本次 Logs 目录>"` 观察。脚本按 `instances.json` 读取所有实例的状态，约每 10 秒向 `progress.jsonl` 写入一条记录。若全组连续 120 秒未观察到楼层、房间、回合、血量或校验序号变化，就提示排查。采样失败也可能触发提示。逐端采样有先后，转场时的短时差异和单端等待需要结合后续记录判断。
 
 ## Agent 接入与工具选型
 
@@ -118,7 +157,7 @@ $gamePid = 12345  # 换成仍在运行的测试实例 PID
 2. 看各席位的 `game.log`、`initial-config.json` 和 `advisor.log`。卡在选角先查角色是否解锁。进度档可能多出 `StandardButton`，新档可能出现多人提示框，脚本分别处理。
 3. `states.json` 是战斗检查后或观察结束时的快照。各客户端的种子、玩家顺序应一致，`me` 与进程对应。每席需有匹配 `mp=True P=N seat=i` 的 `Ask Combat`、后续 `autoplay click: Combat ->` 和下一条决策。仅地图自动推进不计。首次换模型时可能短暂停止，出现 `autoplay resumed after` 后才能通过。
 4. `--finish` 的历史归档在各席位的 `profile\modded\profile1\saves\history`。只数 `.run`，忽略 `.run.backup`。诊断卡死时对比全组决策和事件，不以单个席位一段时间无动作作为结论。
-5. 排查不同步时先查各端 `game.log` 中的 `State divergence`、`StateDivergence`、`checksum mismatch` 和断线记录。对比 `[ChecksumTracker] Generating checksum` 的序号和动作时，忽略括号中的本地对象编号。日志未输出校验值，序号相同不能证明哈希相同。最后核对各端结算和出现异常的具体动作。脚本的 `PASS` 不包含这些日志检查。
+5. 结束前，脚本会检查各端 `advisor.log` 中的决策归属以及 `game.log` 中的状态分歧、校验失败。RitsuLib 启动时可能出现 `StateDivergenceMessage` 类型名，单独出现不算同步异常。断线记录及 `[ChecksumTracker] Generating checksum` 的序号与动作仍需另查，对比时忽略括号中的本地对象编号。日志未输出校验值，序号相同不能证明哈希相同。
 
 ### 实测记录
 
@@ -128,6 +167,33 @@ Windows 本机 `release_info.json` 显示 `v0.115.0`、提交 `5b7e59a8`。以�
 |---|---|
 | 4 人，共享后端，Instant，新档 A0 | 种子 `4XRFGUH3VD42`，四个 Ironclad，座位 0–3 均完成战斗点击和后续决策。主机 UDP `127.0.0.1:33771`，三个客户端也为回环。 |
 | 2 人，各自推理，Fast，复制进度随机选角 | 种子 `HK3NWJFWQYMH`，A10 Defect 与 Regent，主机 UDP `127.0.0.1:33811`，两个独立推理端口，原进度文件测试前后 SHA-256 一致。 |
+
+### 八人 A10 通关记录
+
+**2026-12-20，游戏 v0.115.0，8 人全部通关。** 使用[八人联机测试](#八人联机测试)方案二。1 个窗口主机和 7 个无头客户端共用一个本地推理服务，全部使用独立离线档。8 端读回的速度均为 `instant`。随机选角，出牌规律 `seize`，关闭“队友出牌后重算建议”，开启“不等待队友动作结算”。仅在本地输入及合法动作仍有效时跳过重算，游戏按原规则依次结算。全程没有人工接管。
+
+8 份 `1797703484.run` 均为标准模式、种子 `MZ5QNMESF9KU`、进阶 10、`win=true`、`was_abandoned=false`。三幕分别经过 16、15、15 层，第 45 层击败 Aeonglass，第 46 层击败 Queen。主机局内用时 5,009 秒（1 小时 23 分 29 秒），`join2`、`join3` 和 `join4` 多记 1 秒。除用时及各端本地保存的 `event_choices.variables` 外，历史逐字段一致。原进度档 SHA-256 在测试前后一致。
+
+| 实例 | 随机角色 | 决策记录 | 自动点击 | 跳过队友出牌重算 | 末层历史血量 |
+|---|---|---:|---:|---:|---:|
+| host | FOOL | 1,406 | 911 | 1,730 | 54/77 |
+| join1 | IRONCLAD | 1,322 | 844 | 1,677 | 55/80 |
+| join2 | SILENT | 1,970 | 997 | 1,494 | 82/82 |
+| join3 | NECROBINDER | 1,356 | 735 | 1,439 | 66/66 |
+| join4 | NECROBINDER | 1,157 | 801 | 1,673 | 81/81 |
+| join5 | REGENT | 1,403 | 919 | 1,708 | 35/75 |
+| join6 | SILENT | 1,219 | 778 | 1,520 | 66/75 |
+| join7 | REGENT | 1,787 | 936 | 1,531 | 45/75 |
+| 合计 | | 11,620 | 6,921 | 12,772 | |
+
+- 8 端均有对应真实席位 0–7 的战斗建议、点击和后续决策。战斗中返回原建议的 `Ask Combat ... peek=True` 共 197 次。目标标为第 5–8 位队友的自动点击共 69 次。自动点击数包含重试。
+- `watch.py` 完成 476 次全员采样，最长连续未观察到进展为 21 秒。逐端查询存在时间差，曾有一次楼层和房间不同、四次回合不同。8 端各连续记录 4,358 条校验动作（0–4357），忽略本地对象编号后逐条一致。未发现游戏报告的状态分歧、校验失败或中途掉线。
+- Advisor 和推理服务均无 `ERROR`。14 次无可用界面的选牌提示被自动隔离，`join3` 的一次奖励页继续操作重试后恢复。
+- 8 端都记录了同一次 `COLLISION_COURSE` 取消。动作 3121 在结算时缺少目标 8（校验序号 2170），`join7` 随后把这张牌打向目标 10（序号 2178）。该端另有 5 条商店动画 `NMerchantCard.DoRelicFlash` 空引用日志。游戏还记录了词表清单解析和渲染等错误，均未阻止结算。仅凭本局无法确定这些异常与扩容或并发开关的因果关系。
+
+#### Unlimited 八人短测
+
+方案一的 Unlimited v2.0.2 在新档 A0 用 8 名铁甲战士完成了首战和奖励，进入第 2 层，种子 `YV1YENJ8YQRV`。8 端共记录 383 条决策、58 次自动出牌。Unlimited 启动时报告 3 个泛型或抽象类型的补丁警告。该方案仅做短测，未验证整局。以上均为本机回环测试。
 
 ### 四人 A10 通关记录
 
