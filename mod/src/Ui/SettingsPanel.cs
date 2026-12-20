@@ -549,12 +549,22 @@ public sealed class SettingsPanel : IDisposable
 
         AddTogglePill(coopToggleFlow, zh ? "多人自动操作(测试/高风险)" : "Co-op Automation (Test/Risky)",
             () => _cfg.MultiplayerAutoplayEnabled,
-            v => { _cfg.MultiplayerAutoplayEnabled = v; NotifyChanged(immediateSave: true); RefreshFromConfig(); },
+            v =>
+            {
+                _cfg.MultiplayerAutoplayEnabled = v;
+                // Entering a co-op run force-disables runtime Auto-Play while this permission is off.
+                // Toggling the high-risk switch during a run must therefore arm (or stop) the local
+                // Auto-Play runtime immediately; otherwise the only visible co-op switch looks enabled
+                // while F10 is still required and no actions ever run.
+                _setAutoplayEnabled(SettingsAutomationPolicy.RuntimeAutoplayAfterCoopSwitch(v));
+                NotifyChanged(immediateSave: true);
+                RefreshFromConfig();
+            },
             expand: false);
 
         Label coOpWarning = MakeLabel(body, zh
-            ? "多人建议仅针对本机玩家；默认禁用 F9/F10；开启「多人自动操作(测试)」会允许联机自动点击，可能导致不同步或误操作；现有模型未在联机数据上训练，仅供参考。"
-            : "Co-op advice is local-player-only; F9/F10 are disabled by default; enabling Co-op Automation (Test) allows automated clicks in co-op and may cause desync/misclicks; existing models were not trained on co-op data.",
+            ? "多人建议仅针对本机玩家；默认只读。开启「多人自动操作(测试)」会立即启用本机自动操作（可用下方开关或 F10 暂停/继续），可能导致不同步或误操作；现有模型未在联机数据上训练，仅供参考。"
+            : "Co-op advice is local-player-only and read-only by default. Enabling Co-op Automation (Test) immediately turns on this client's Auto-Play (pause/resume below or with F10); automated clicks may cause desync/misclicks, and existing models were not trained on co-op data.",
             11, Hud.Muted);
         coOpWarning.AutowrapMode = TextServer.AutowrapMode.WordSmart;
 
@@ -570,6 +580,13 @@ public sealed class SettingsPanel : IDisposable
         _visibilityRules.Add((coopAutomationBox,
             () => SettingsVisibility.ShowCoopAutomationDetails(_page, _cfg.MultiplayerAutoplayEnabled)));
         body = coopAutomationBox;
+
+        // Explicit runtime control for co-op Auto-Play, matching the single-player page. The high-risk
+        // switch above arms it when enabled during a co-op run; F10 remains a quick runtime toggle.
+        AddTogglePill(body, zh ? $"本机自动操作 ({cfg.AutoplayKey})" : $"Local Auto-Play ({cfg.AutoplayKey})",
+            _getAutoplayEnabled,
+            v => { _setAutoplayEnabled(v); Changed?.Invoke(); RefreshFromConfig(); },
+            expand: false);
 
         // ---- Co-op play pacing (local Auto-Play only; no shared state or peer coordination) ----
         AddSectionHeader(body, zh ? "多人出牌规律（仅本机自动出牌）" : "Co-op Play Pattern (local Auto-Play only)");

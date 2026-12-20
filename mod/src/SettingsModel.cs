@@ -100,6 +100,22 @@ public static class SettingsVisibility
            && Game.MultiplayerPlayPolicy.NormalizePattern(pattern) == Game.MultiplayerPlayPattern.Cooldown;
 }
 
+/// <summary>
+/// Runtime Auto-Play transitions for settings toggles. Entering a co-op run forces runtime Auto-Play off
+/// while <c>multiplayer_autoplay_enabled</c> is disabled, so toggling that high-risk switch must drive the
+/// runtime state directly instead of only changing the permission flag.
+/// </summary>
+public static class SettingsAutomationPolicy
+{
+    /// <summary>Desired runtime Auto-Play state after flipping the co-op high-risk automation switch.</summary>
+    public static bool RuntimeAutoplayAfterCoopSwitch(bool coopAutomationEnabled) => coopAutomationEnabled;
+
+    /// <summary>The explicit local Auto-Play toggle appears in solo settings and in the opted-in co-op group.</summary>
+    public static bool ShowLocalAutoplayToggle(SettingsPage page, bool coopAutomationEnabled)
+        => page == SettingsPage.Solo
+           || (page == SettingsPage.Coop && SettingsVisibility.ShowCoopAutomationDetails(page, coopAutomationEnabled));
+}
+
 public enum SettingsResetScope
 {
     Common,

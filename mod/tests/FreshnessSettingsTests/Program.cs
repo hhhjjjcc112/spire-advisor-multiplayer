@@ -26,6 +26,7 @@ internal static class Program
             BusyPreservationRequiresPositiveTeammateWindow();
             SettingsPageMatrix();
             SettingsDependencyRules();
+            SettingsAutomationTransitions();
             ConfigDefaultAndCompatibility();
             ScopedResetKeepsOtherPages();
             Console.WriteLine($"Freshness/settings tests passed: {_passed} checks");
@@ -180,6 +181,22 @@ internal static class Program
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    private static void SettingsAutomationTransitions()
+    {
+        Check(SettingsAutomationPolicy.RuntimeAutoplayAfterCoopSwitch(true),
+            "enabling the co-op automation switch arms runtime Auto-Play immediately");
+        Check(!SettingsAutomationPolicy.RuntimeAutoplayAfterCoopSwitch(false),
+            "disabling the co-op automation switch stops runtime Auto-Play");
+        Check(SettingsAutomationPolicy.ShowLocalAutoplayToggle(SettingsPage.Solo, false),
+            "solo page always offers the explicit Auto-Play toggle");
+        Check(!SettingsAutomationPolicy.ShowLocalAutoplayToggle(SettingsPage.Coop, false),
+            "co-op Auto-Play toggle stays hidden before explicit opt-in");
+        Check(SettingsAutomationPolicy.ShowLocalAutoplayToggle(SettingsPage.Coop, true),
+            "co-op Auto-Play toggle is shown after explicit opt-in");
+        Check(!SettingsAutomationPolicy.ShowLocalAutoplayToggle(SettingsPage.Common, true),
+            "common page never shows a mode-specific Auto-Play toggle");
     }
 
     private static Config NonDefaults()
